@@ -1,6 +1,6 @@
 import { CircleHelp, createIcons, FastForward, Gauge, Orbit, Pause, Play, RefreshCw, Rocket, RotateCcw } from "lucide";
 import rocketConfig from "./data/rocket.json";
-import { applyKeyAction, nudgeFlightForKey } from "./game/controls";
+import { FlightSession, replayFlight } from "./game/session";
 import { FixedStepSimulator } from "./game/simulator";
 import { loadProgress, saveBestOrbit } from "./game/storage";
 import { FlightScene } from "./render/scene";
@@ -22,12 +22,12 @@ createIcons({ icons: { CircleHelp, FastForward, Gauge, Orbit, Pause, Play, Refre
 const canvas = byId<HTMLCanvasElement>("space-canvas");
 const scene = new FlightScene(canvas, rocketConfig);
 const simulator = new FixedStepSimulator(rocketConfig);
+const session = new FlightSession(simulator);
 const progress = loadProgress();
 let started = false;
 let lastTime = performance.now();
 let noticeUntil = 0;
 let pausedBeforeHelp = false;
-let moonLandedNotified = false;
 
 const phaseOrder: FlightPhase[] = ["READY", "ASCENT", "MAX_Q", "STAGE_1", "SPACE", "INSERTION", "ORBIT", "FREE_FLIGHT"];
 const ui = {
@@ -60,24 +60,24 @@ function showNotice(text: string, duration = 2_400): void {
 }
 
 function togglePause(force?: boolean): void {
-  simulator.paused = force ?? !simulator.paused;
+  if (force !== simulator.paused) session.input("Escape");
   ui.pauseMenu.hidden = !simulator.paused;
   byId("pause-button").setAttribute("aria-label", simulator.paused ? "继续" : "暂停");
 }
 
 function openHelp(): void {
   pausedBeforeHelp = simulator.paused;
-  simulator.paused = true;
+  if (!simulator.paused) session.input("Escape");
   byId<HTMLElement>("help-menu").hidden = false;
 }
 
 function closeHelp(): void {
   byId<HTMLElement>("help-menu").hidden = true;
-  simulator.paused = pausedBeforeHelp;
+  if (simulator.paused !== pausedBeforeHelp) session.input("Escape");
 }
 
 function updateInterface(): void {
-  let state = simulator.state;
+  const state = simulator.state;
   const phase = simulator.mission.phase;
   const phaseIndex = Math.max(1, phaseOrder.indexOf(phase) + 1);
   ui.altitude.textContent = formatAltitude(state.altitude);
@@ -135,31 +135,21 @@ function updateInterface(): void {
   });
 
   if (performance.now() > noticeUntil) ui.notice.style.opacity = "0";
-  if (state.landed) {
-    if (!moonLandedNotified) {
-      moonLandedNotified = true;
-      showNotice("月面软着陆成功 · 任务完成", 6_000);
-    }
-  } else {
-    moonLandedNotified = false;
-    if (state.crashed) {
-      simulator.recover();
-      scene.resetFlightVisuals();
-      showNotice("航迹已恢复至最近检查点", 3_200);
-      state = simulator.state;
-    }
-  }
-  if (state.orbit.stable && !simulator.mission.freeFlight) {
-    simulator.mission.unlockFreeFlight();
-    saveBestOrbit(state.orbit.apoapsis);
-    showNotice("稳定轨道达成 · 环绕飞行已解锁", 5_000);
-  }
 }
 
 function animate(time: number): void {
   const delta = Math.min((time - lastTime) / 1_000, 0.1);
   lastTime = time;
-  if (started) simulator.update(delta);
+  const event = started ? session.advance(delta) : undefined;
+  if (event === "orbit") {
+    saveBestOrbit(simulator.state.orbit.apoapsis);
+    showNotice("稳定轨道达成 · 环绕飞行已解锁", 5_000);
+  } else if (event === "landed") {
+    showNotice("月面软着陆成功 · 任务完成", 6_000);
+  } else if (event === "recovered") {
+    scene.resetFlightVisuals();
+    showNotice("航迹已恢复至最近检查点", 3_200);
+  }
   scene.update(simulator.state, time / 1_000, !started);
   updateInterface();
   requestAnimationFrame(animate);
@@ -190,15 +180,14 @@ window.addEventListener("keydown", (event) => {
   if (event.code === "KeyM" && !simulator.paused) byId("map-button").click();
   if (simulator.paused || (simulator.state.landed && event.code !== "KeyR")) return;
   if (event.code.startsWith("Arrow")) {
-    simulator.controls = applyKeyAction(simulator.controls, event.code, true);
-    if (!event.repeat) simulator.state = nudgeFlightForKey(simulator.state, event.code);
+    if (!event.repeat) session.input(event.code);
     setKeyIndicator(event.code, true);
   }
   if (event.code === "KeyA") ui.autopilot.click();
   if (event.code === "Space") ui.stage.click();
   if (event.code === "KeyT") ui.time.click();
   if (event.code === "KeyR") {
-    simulator.recover();
+    session.input("KeyR");
     scene.resetFlightVisuals();
     showNotice("已返回最近检查点");
   }
@@ -206,7 +195,7 @@ window.addEventListener("keydown", (event) => {
 
 window.addEventListener("keyup", (event) => {
   if (!event.code.startsWith("Arrow")) return;
-  simulator.controls = applyKeyAction(simulator.controls, event.code, false);
+  session.input(event.code, false);
   setKeyIndicator(event.code, false);
 });
 
@@ -219,7 +208,7 @@ byId("enter-button").addEventListener("click", () => {
 });
 byId("orbit-button").addEventListener("click", () => {
   started = true;
-  simulator.enterFreeFlight();
+  session.input("Orbit");
   scene.resetFlightVisuals();
   ui.launchGate.classList.add("hidden");
   byId("map-button").hidden = false;
@@ -231,12 +220,12 @@ ui.stage.addEventListener("click", () => {
     showNotice("已是最末级 · 无需再分离");
     return;
   }
-  simulator.activateStage();
+  session.input("Space");
   showNotice(simulator.state.ignited ? `${rocketConfig.stages[simulator.state.currentStage]?.name}点火` : "级段分离完成");
 });
 ui.autopilot.addEventListener("click", () => {
   if (simulator.paused || !started) return;
-  simulator.controls = applyKeyAction(simulator.controls, "KeyA", true);
+  session.input("KeyA");
   showNotice(simulator.controls.autopilot ? "自动驾驶已接管" : "已切换手动驾驶");
 });
 byId("pause-button").addEventListener("click", () => togglePause());
@@ -253,15 +242,15 @@ ui.time.addEventListener("click", () => {
   if (simulator.controls.autopilot) {
     showNotice("自动驾驶正在调速，按 A 切回手动");
   } else if (simulator.mission.freeFlight) {
-    byId("time-value").textContent = `${simulator.cycleTimeScale()}×`;
+    session.input("KeyT");
   } else {
     showNotice("稳定入轨后可调整时间倍率");
   }
 });
 byId("resume-button").addEventListener("click", () => togglePause(false));
-byId("recover-button").addEventListener("click", () => { simulator.recover(); scene.resetFlightVisuals(); togglePause(false); });
+byId("recover-button").addEventListener("click", () => { session.input("KeyR"); scene.resetFlightVisuals(); togglePause(false); });
 byId("restart-button").addEventListener("click", () => {
-  simulator.restart();
+  session.input("Restart");
   scene.resetFlightVisuals();
   scene.mapMode = false;
   scene.burnPreview = false;
@@ -276,7 +265,10 @@ window.addEventListener("beforeunload", () => { scene.dispose(); }, { once: true
 
 // 仅本机开发地址暴露调试句柄：浏览器端到端验收脚本需要直接驱动仿真控制
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-  Object.assign(window, { starLaunchDebug: { simulator, scene } });
+  Object.assign(window, { starLaunchDebug: {
+    simulator, scene, session,
+    replay: (tape: ReturnType<FlightSession["stop"]>) => replayFlight(rocketConfig, tape).snapshot()
+  } });
 }
 
 requestAnimationFrame(animate);

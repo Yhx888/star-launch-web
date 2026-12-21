@@ -31,6 +31,31 @@ export class FixedStepSimulator {
     this.moonAutopilot = new MoonMissionAutopilot(config);
   }
 
+  snapshot() {
+    return {
+      state: structuredClone(this.state), controls: { ...this.controls }, paused: this.paused,
+      timeScale: this.timeScale, accumulator: this.accumulator, previousPhase: this.previousPhase,
+      prevAutopilot: this.prevAutopilot, pilotPhase: this.moonAutopilot.phase, mission: this.mission.snapshot()
+    };
+  }
+
+  restore(snapshot: ReturnType<FixedStepSimulator["snapshot"]>): void {
+    const copy = structuredClone(snapshot);
+    // 逃逸轨道的正无穷在 JSON 往返后变为 null，按原始位置与速度还原根数。
+    for (const state of [copy.state, copy.mission.checkpoint]) {
+      if (state.orbit.apoapsis === null) state.orbit = orbitalElements(state);
+    }
+    this.state = copy.state;
+    this.controls = copy.controls;
+    this.paused = copy.paused;
+    this.timeScale = copy.timeScale;
+    this.accumulator = copy.accumulator;
+    this.previousPhase = copy.previousPhase;
+    this.prevAutopilot = copy.prevAutopilot;
+    this.moonAutopilot.phase = copy.pilotPhase;
+    this.mission.restore(copy.mission);
+  }
+
   get effectiveTimeScale(): number {
     return this.mission.freeFlight ? this.timeScale : ACTIVE_FLIGHT_RATE;
   }
@@ -109,7 +134,7 @@ export class FixedStepSimulator {
   }
 
   update(frameDelta: number): void {
-    if (this.paused) return;
+    if (this.paused || !Number.isFinite(frameDelta) || frameDelta <= 0) return;
     // 月面软着陆后冻结仿真：不再响应油门/姿态输入，避免 HUD 与着陆状态矛盾；恢复/重发仍可用
     if (this.state.landed) {
       this.moonAutopilot.phase = "LANDED";
@@ -137,6 +162,8 @@ export class FixedStepSimulator {
       // 着陆瞬间终止本帧剩余步进，避免控制环在冻结状态上残留油门
       if (this.state.landed || this.state.crashed) break;
     }
+    if (this.state.landed) this.moonAutopilot.phase = "LANDED";
+    if (this.state.orbit.stable && !this.state.crashed && !this.mission.freeFlight) this.mission.unlockFreeFlight();
   }
 
   private applyControls(dt: number): void {

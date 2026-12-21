@@ -38,6 +38,16 @@ export class MissionController {
     this.phase = "FREE_FLIGHT";
   }
 
+  snapshot() {
+    return { phase: this.phase, freeFlight: this.freeFlight, checkpoint: cloneFlight(this.checkpoint) };
+  }
+
+  restore(snapshot: ReturnType<MissionController["snapshot"]>): void {
+    this.phase = snapshot.phase;
+    this.freeFlight = snapshot.freeFlight;
+    this.saveCheckpoint(snapshot.checkpoint);
+  }
+
   saveCheckpoint(state: FlightState): void {
     this.checkpoint = cloneFlight(state);
   }
