@@ -2,18 +2,14 @@ import type { RocketConfig } from "../simulation/types";
 import { dot, magnitude, normalize } from "../simulation/vector";
 import { burnPreviewSeconds } from "../simulation/flight";
 import { FlightPredictions } from "./prediction";
-import { applyKeyAction, createControlState, nudgeFlightForKey } from "./controls";
+import { applyKeyAction, createControlState, isFlightKey, nudgeFlightForKey } from "./controls";
 import { FixedStepSimulator } from "./simulator";
-
-type Action = { code: string; pressed: boolean } | { delta: number; frames: number };
-interface FlightRecording {
-  initial: ReturnType<FixedStepSimulator["snapshot"]>;
-  actions: Action[];
-}
+import { readRecording, RECORD_LIMIT, vehicleId, type FlightRecording } from "./recording";
 
 /** 键盘、工具栏和无界面回放共用同一条指令通路。 */
 export class FlightSession {
   private recording?: FlightRecording;
+  private recordedFrames = 0;
 
   private readonly predictions: FlightPredictions;
 
@@ -38,19 +34,22 @@ export class FlightSession {
   }
 
   record(): void {
-    this.recording = { initial: this.sim.snapshot(), actions: [] };
+    this.recordedFrames = 0;
+    this.recording = { version: 1, vehicle: vehicleId(this.sim.config), initial: this.sim.snapshot(), actions: [] };
   }
 
   stop(): FlightRecording {
     if (!this.recording) throw new Error("尚未开始记录飞行");
     const tape = this.recording;
     this.recording = undefined;
+    if (this.recordedFrames > RECORD_LIMIT || tape.actions.length > RECORD_LIMIT) throw new Error("飞行记录超过容量上限");
     return tape;
   }
 
   input(code: string, pressed = true): void {
     const sim = this.sim;
-    this.recording?.actions.push({ code, pressed });
+    if (!isFlightKey(code)) return;
+    if (this.recording && this.recording.actions.length <= RECORD_LIMIT) this.recording.actions.push({ code, pressed });
     if (!pressed) {
       if (code.startsWith("Arrow")) sim.controls = applyKeyAction(sim.controls, code, false);
       return;
@@ -74,7 +73,7 @@ export class FlightSession {
   advance(delta: number): "orbit" | "landed" | "recovered" | undefined {
     if (!Number.isFinite(delta) || delta <= 0 || this.sim.paused || this.sim.state.landed) return;
     const actions = this.recording?.actions;
-    if (actions) {
+    if (actions && actions.length <= RECORD_LIMIT && ++this.recordedFrames <= RECORD_LIMIT) {
       const last = actions.at(-1);
       if (last && "delta" in last && last.delta === delta) last.frames++;
       else actions.push({ delta, frames: 1 });
@@ -90,7 +89,8 @@ export class FlightSession {
   }
 }
 
-export function replayFlight(config: RocketConfig, tape: FlightRecording): FixedStepSimulator {
+export function replayFlight(config: RocketConfig, input: unknown): FixedStepSimulator {
+  const tape = readRecording(input, config);
   const run = new FlightSession(new FixedStepSimulator(config));
   run.sim.restore(tape.initial);
   for (const action of tape.actions) {

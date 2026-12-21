@@ -1,6 +1,16 @@
 import type { ControlInput, FlightState } from "../simulation/types";
 import { AUTOPILOT_THROTTLE_CAP, shortestAngleDifference, THROTTLE_RATE, type AutopilotPlan } from "./autopilot";
 
+export const FLIGHT_KEYS = [
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyA", "KeyR", "KeyT",
+  "Escape", "Restart", "Orbit", "Blur"
+] as const;
+export type FlightKey = typeof FLIGHT_KEYS[number];
+
+export function isFlightKey(code: string): code is FlightKey {
+  return FLIGHT_KEYS.some(key => key === code);
+}
+
 const MANUAL_TORQUE = 0.15;
 const MANUAL_THROTTLE_RATE = 0.18;
 const AUTOPILOT_TORQUE = 4.5;

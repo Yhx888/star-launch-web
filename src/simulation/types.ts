@@ -58,15 +58,8 @@ export interface ControlInput {
   autopilot: boolean;
 }
 
-export type FlightPhase =
-  | "READY"
-  | "ASCENT"
-  | "MAX_Q"
-  | "STAGE_1"
-  | "SPACE"
-  | "INSERTION"
-  | "ORBIT"
-  | "FREE_FLIGHT";
+export const FLIGHT_PHASES = ["READY", "ASCENT", "MAX_Q", "STAGE_1", "SPACE", "INSERTION", "ORBIT", "FREE_FLIGHT"] as const;
+export type FlightPhase = typeof FLIGHT_PHASES[number];
 
 export interface CheckpointSnapshot {
   phase: FlightPhase;

@@ -1,6 +1,6 @@
 import type { FlightSession } from "../game/session";
 import type { FlightScene } from "../render/scene";
-import type { FlightPhase } from "../simulation/types";
+import { FLIGHT_PHASES } from "../simulation/types";
 import { approachLabel, formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, phaseName, trajectoryLabel } from "./format";
 import { flightGuidance } from "./guidance";
 
@@ -25,7 +25,6 @@ function pressed(element: HTMLElement, active: boolean): void {
   if (element.getAttribute("aria-pressed") !== String(active)) element.setAttribute("aria-pressed", String(active));
 }
 
-const phaseOrder: FlightPhase[] = ["READY", "ASCENT", "MAX_Q", "STAGE_1", "SPACE", "INSERTION", "ORBIT", "FREE_FLIGHT"];
 
 export function createHud() {
   const progress = document.querySelectorAll(".mission-progress i");
@@ -38,7 +37,7 @@ export function createHud() {
 
   return (frame: Frame, overlay: Overlay) => {
     const { state, phase, autopilot, pilotPhase, wait, primary: forecast } = frame;
-    const phaseIndex = Math.max(1, phaseOrder.indexOf(phase) + 1);
+    const phaseIndex = FLIGHT_PHASES.indexOf(phase) + 1;
     const ap = state.altitude > 0 ? formatApsis(state.orbit.apoapsis) : "--";
     const pe = state.altitude > 0 ? formatApsis(state.orbit.periapsis) : "--";
     write(byId("altitude"), formatAltitude(state.altitude));

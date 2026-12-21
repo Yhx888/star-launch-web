@@ -1,13 +1,14 @@
 import { MoonMissionAutopilot } from "./autopilot";
 import { FixedStepClock } from "./clock";
 import { controlResponse, createControlState } from "./controls";
-import { MissionController } from "./mission";
+import { cloneFlight, MissionController } from "./mission";
 import { createInitialFlightState, massForStage, predictFlightPath, separateStage, stepFlight } from "../simulation/flight";
 import { circularOrbitSpeed, orbitalElements } from "../simulation/orbit";
 import { EARTH } from "../simulation/physics";
 import type { ControlInput, FlightPhase, FlightState, RocketConfig, Vector2 } from "../simulation/types";
 
 const ACTIVE_FLIGHT_RATE = 3;
+export const TIME_SCALES = [1, 2, 4, 16, 64];
 
 export class FixedStepSimulator {
   state: FlightState;
@@ -21,6 +22,12 @@ export class FixedStepSimulator {
   private prevAutopilot = false;
 
   constructor(readonly config: RocketConfig) {
+    const positive = (n: number) => Number.isFinite(n) && n > 0;
+    if (!positive(config.payloadMass) || config.stages.length !== 3 || config.stages.some(stage =>
+      !positive(stage.wetMass) || !positive(stage.thrust) || !positive(stage.referenceArea)
+      || !Number.isFinite(stage.dragCoefficient) || stage.dragCoefficient < 0)) {
+      throw new Error("三级火箭配置无效");
+    }
     this.state = createInitialFlightState(config);
     this.mission = new MissionController(this.state);
     this.moonAutopilot = new MoonMissionAutopilot(config);
@@ -28,14 +35,17 @@ export class FixedStepSimulator {
 
   snapshot() {
     return {
-      state: structuredClone(this.state), controls: { ...this.controls }, paused: this.paused,
+      state: cloneFlight(this.state), controls: { ...this.controls }, paused: this.paused,
       timeScale: this.timeScale, accumulator: this.clock.pending, previousPhase: this.previousPhase,
       prevAutopilot: this.prevAutopilot, pilotPhase: this.moonAutopilot.phase, mission: this.mission.snapshot()
     };
   }
 
   restore(snapshot: ReturnType<FixedStepSimulator["snapshot"]>): void {
-    const copy = structuredClone(snapshot);
+    const copy = {
+      ...snapshot, state: cloneFlight(snapshot.state), controls: { ...snapshot.controls },
+      mission: { ...snapshot.mission, checkpoint: cloneFlight(snapshot.mission.checkpoint) }
+    };
     // 逃逸轨道的正无穷在 JSON 往返后变为 null，按原始位置与速度还原根数。
     for (const state of [copy.state, copy.mission.checkpoint]) {
       if (state.orbit.apoapsis === null) state.orbit = orbitalElements(state);
@@ -118,9 +128,8 @@ export class FixedStepSimulator {
   }
 
   cycleTimeScale(): number {
-    const ladder = [1, 2, 4, 16, 64];
-    const index = ladder.indexOf(this.timeScale);
-    this.timeScale = ladder[(index + 1) % ladder.length] ?? 1;
+    const index = TIME_SCALES.indexOf(this.timeScale);
+    this.timeScale = TIME_SCALES[(index + 1) % TIME_SCALES.length] ?? 1;
     return this.timeScale;
   }
 

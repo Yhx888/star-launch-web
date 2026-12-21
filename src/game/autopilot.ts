@@ -50,15 +50,8 @@ export function shortestAngleDifference(from: number, to: number): number {
 
 // —— 地月全程自动驾驶相位机：入轨→收油→等窗口→对准→TLI→巡航→动力下降→着陆 ——
 
-export type MoonMissionPhase =
-  | "ASCENT"
-  | "SHUTDOWN"
-  | "WAIT"
-  | "ALIGN"
-  | "TLI"
-  | "CRUISE"
-  | "DESCENT"
-  | "LANDED";
+export const PILOT_PHASES = ["ASCENT", "SHUTDOWN", "WAIT", "ALIGN", "TLI", "CRUISE", "DESCENT", "LANDED"] as const;
+export type MoonMissionPhase = typeof PILOT_PHASES[number];
 
 export interface AutopilotPlan {
   phase: MoonMissionPhase;

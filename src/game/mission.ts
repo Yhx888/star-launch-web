@@ -1,7 +1,7 @@
 import type { FlightPhase, FlightState } from "../simulation/types";
 import { EARTH, MOON, MOON_SOI_RADIUS } from "../simulation/physics";
 
-function cloneFlight(state: FlightState): FlightState {
+export function cloneFlight(state: FlightState): FlightState {
   return {
     ...state,
     position: { ...state.position },
