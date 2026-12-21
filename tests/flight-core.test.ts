@@ -111,3 +111,12 @@ test("接近圆化但近地点仍在地表以下的轨道，两端都到地表",
     expect(Math.hypot(p.x, p.y)).toBeCloseTo(EARTH.radius, 2);
   }
 });
+
+test("预报拒绝无效时间和采样间隔，异常数据不会生成可见轨迹", () => {
+  const start = { ...createInitialFlightState(config), ...returning, ignited: true, throttle: 1 };
+  expect(forecastFlight(start, config, 60, -1).end).toBe("invalid");
+  expect(predictTransfer(returning, NaN, 60_000_000).end).toBe("invalid");
+  const bad = mapOrbit({ ...returning, velocity: { x: Infinity, y: 0 } });
+  expect(bad.end).toBe("invalid");
+  expect(bad.points).toHaveLength(0);
+});

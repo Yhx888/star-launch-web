@@ -63,3 +63,20 @@ test("逃逸状态和检查点的无穷远地点在回放中不丢失，坠毁�
   expect(sim.state.crashed).toBe(false);
   expect(sim.state.altitude).toBeGreaterThan(99_999);
 });
+
+test("窗口失焦释放方向键，暂停和帮助期间不会继续积累转向", () => {
+  const run = new FlightSession(new FixedStepSimulator(config));
+  run.input("Orbit");
+  run.input("ArrowRight");
+  run.input("ArrowUp");
+  run.input("Escape");
+  expect(run.sim.controls.turnRight).toBe(false);
+  expect(run.sim.controls.throttleUp).toBe(false);
+  run.input("Escape");
+  run.input("ArrowLeft");
+  run.input("Blur");
+  expect(run.sim.controls.turnLeft).toBe(false);
+  run.input("KeyA");
+  run.input("Blur");
+  expect(run.sim.controls.autopilot).toBe(true);
+});

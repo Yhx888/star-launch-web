@@ -392,6 +392,9 @@ export function mapOrbit(
   state: Motion & { orbit: OrbitalElements }
 ): Trajectory & { behind: Vector2[] } {
   const { position, velocity, orbit } = state;
+  if (!Number.isFinite(position.x + position.y + velocity.x + velocity.y + state.elapsed + orbit.eccentricity)) {
+    return { ...trajectory([], "invalid"), behind: [] };
+  }
   const { eccentricity: e, semiMajorAxis: a } = orbit;
   const ap = orbit.apoapsis + EARTH.radius;
   const pe = orbit.periapsis + EARTH.radius;
@@ -400,7 +403,7 @@ export function mapOrbit(
   if (ap >= MOON.orbitRadius - MOON_SOI_RADIUS && (pe <= MOON.orbitRadius + MOON_SOI_RADIUS || !Number.isFinite(a))) {
     const limit = Math.max(CONIC_MAX_RADIUS, magnitude(position) * 1.5);
     // 月球摄动会改变回落时刻。可能撞地时不能把起始地心周期当作飞行终点。
-    forward = predictTransfer(state, orbit.periapsis < 0 ? 36_000 : period, limit);
+    forward = predictTransfer(state, orbit.periapsis < 0 || !Number.isFinite(period) ? 36_000 : period, limit);
     if (e < 1e-8) return { ...forward, behind: [] };
     if (ap > limit) {
       const behind = dot(position, velocity) > 0 ? departureArc(position, velocity, orbit) : [];

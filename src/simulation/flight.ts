@@ -147,11 +147,15 @@ export function forecastFlight(
   state: FlightState, config: RocketConfig, horizon: number, dt: number, burnSeconds = burnPreviewSeconds(state.altitude)
 ): Trajectory {
   if (state.landed || state.crashed) return trajectory([], "inactive");
+  if (!(dt > 0 && horizon > 0 && burnSeconds >= 0 && Number.isFinite(dt + horizon + burnSeconds))) {
+    return trajectory([], "invalid");
+  }
   const thrusting = state.ignited && state.throttle > 0;
   const duration = thrusting ? Math.min(horizon, burnSeconds) : 0;
   const samples: Motion[] = [state];
   let current = state;
   const steps = Math.max(1, Math.ceil(duration / Math.min(0.25, dt)));
+  if (steps > 10_000) return trajectory(samples, "budget");
   const interval = duration / steps;
   for (let i = 0; i < steps && duration > 0; i++) {
     const next = stepFlight(current, config, interval);

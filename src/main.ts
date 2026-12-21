@@ -61,11 +61,13 @@ function showNotice(text: string, duration = 2_400): void {
 
 function togglePause(force?: boolean): void {
   if (force !== simulator.paused) session.input("Escape");
+  if (simulator.paused) clearKeyIndicators();
   ui.pauseMenu.hidden = !simulator.paused;
   byId("pause-button").setAttribute("aria-label", simulator.paused ? "继续" : "暂停");
 }
 
 function openHelp(): void {
+  clearKeyIndicators();
   pausedBeforeHelp = simulator.paused;
   if (!simulator.paused) session.input("Escape");
   byId<HTMLElement>("help-menu").hidden = false;
@@ -176,6 +178,15 @@ function setKeyIndicator(code: string, active: boolean): void {
   const id = ids[code];
   if (id) byId(id).classList.toggle("active", active);
 }
+
+function clearKeyIndicators(): void {
+  for (const key of ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]) setKeyIndicator(key, false);
+}
+
+window.addEventListener("blur", () => {
+  session.input("Blur");
+  clearKeyIndicators();
+});
 
 window.addEventListener("keydown", (event) => {
   if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();

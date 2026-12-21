@@ -1,5 +1,5 @@
 import type { RocketConfig } from "../simulation/types";
-import { applyKeyAction, nudgeFlightForKey } from "./controls";
+import { applyKeyAction, createControlState, nudgeFlightForKey } from "./controls";
 import { FixedStepSimulator } from "./simulator";
 
 type Action = { code: string; pressed: boolean } | { delta: number; frames: number };
@@ -32,7 +32,10 @@ export class FlightSession {
       if (code.startsWith("Arrow")) sim.controls = applyKeyAction(sim.controls, code, false);
       return;
     }
-    if (code === "Escape") sim.paused = !sim.paused;
+    if (code === "Escape" || code === "Blur") {
+      sim.controls = { ...createControlState(), autopilot: sim.controls.autopilot };
+      if (code === "Escape") sim.paused = !sim.paused;
+    }
     else if (code === "Restart") sim.restart();
     else if (code === "Orbit") sim.enterFreeFlight();
     else if (code === "KeyR") sim.recover();

@@ -54,6 +54,10 @@ function lunarDistance(s: Sample, moon = moonPosition(s.elapsed)): number {
 export function predictTransfer(
   start: Sample, horizon: number, limit: number, maxSteps = 2400
 ): Trajectory {
+  if (!Number.isFinite(horizon) || horizon <= 0 || !(limit > 0)
+      || !Number.isFinite(start.position.x + start.position.y + start.velocity.x + start.velocity.y + start.elapsed)) {
+    return trajectory([], "invalid");
+  }
   let current = start;
   const samples = [start];
   const end = start.elapsed + Math.min(horizon, 36_000);
