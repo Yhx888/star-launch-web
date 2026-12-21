@@ -55,7 +55,7 @@ function page(hostname = "localhost") {
       mapMode: false, burnPreview: false, update: vi.fn(), resize: vi.fn(), dispose: vi.fn(), resetFlightVisuals: vi.fn(),
       toggleMapMode() { this.mapMode = !this.mapMode; },
       inspectFrame: vi.fn(() => ({
-        frame: ++submitted, loss: false, stale: false, missing: false, centerError: 0, lengthError: 0, mapExtent: 0, geometries: 7
+        frame: ++submitted, loss: false, stale: false, missing: false, centerError: 0, lengthError: 0, pathError: 0.003, mapExtent: 0, geometries: 7
       }))
     };
     const host = mountBrowser(canvas as HTMLCanvasElement, game, scene as unknown as FlightScene, vi.fn());
@@ -63,7 +63,7 @@ function page(hostname = "localhost") {
     click("close-help-button");
     const debug = Reflect.get(win, "starLaunchDebug") as {
       measure(active: boolean): void; setManual(active: boolean): void; step(n: number): void;
-      stats: { frames: number; realTime?: { seconds: number; fps: number; p95: number; max: number; longFrames: number } };
+      stats: { frames: number; maxPathError: number; realTime?: { seconds: number; fps: number; p95: number; max: number; longFrames: number } };
     };
     return { sim: game.session.sim, scene, host, debug };
   }
@@ -165,6 +165,7 @@ test("实时验收只测有效飞行帧，长帧记录未截断的间隔，暂�
   key("Escape");
   flush(90000);
   expect(debug.stats.frames).toBe(100);
+  expect(debug.stats.maxPathError).toBe(0.003);
   const stats = debug.stats.realTime!;
   expect(stats.seconds).toBeCloseTo(1.14, 6);
   expect(stats.fps).toBeCloseTo(100 / 1.14, 4);

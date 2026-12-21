@@ -99,18 +99,43 @@ export class OrbitLine extends Line2 {
       const out = this.pool[i] ??= new THREE.Vector3();
       this.projected[i] = projectScenePoint(p, 0, true, out);
     }
-    this.updatePath(this.projected);
+    this.updatePath(this.projected, this.projected[0]);
     return this.projected;
   }
 
-  updatePath(points: THREE.Vector3[]): void {
+  /** 逐帧验收读取提交给显卡的两端，离屏点检查连通性，屏内点另算量化误差。 */
+  inspectPath(camera: THREE.OrthographicCamera): number {
+    const count = this.projected.length;
+    if (this.visible !== (count > 1) || this.geometry.instanceCount !== Math.max(0, count - 1)) return Infinity;
+    if (count < 2) return 0;
+    const start = this.geometry.getAttribute("instanceStart");
+    const end = this.geometry.getAttribute("instanceEnd");
+    let worst = 0;
+    for (let i = 0; i < count; i++) {
+      const p = this.projected[i]!;
+      const dx = p.x - this.position.x, dy = p.y - this.position.y;
+      const x = Math.fround(dx), y = Math.fround(dy);
+      if (!Number.isFinite(x + y)
+        || (i > 0 && (end.getX(i - 1) !== x || end.getY(i - 1) !== y))
+        || (i < count - 1 && (start.getX(i) !== x || start.getY(i) !== y))) return Infinity;
+      if (Math.abs(p.x - camera.position.x) <= camera.right && Math.abs(p.y - camera.position.y) <= camera.top) {
+        worst = Math.max(worst, (x - dx) ** 2 + (y - dy) ** 2);
+      }
+    }
+    return Math.sqrt(worst);
+  }
+
+  updatePath(points: THREE.Vector3[], origin?: THREE.Vector3): void {
+    // 先用双精度减掉飞船位置。否则在月面放大时，一个 Float32 刻度就能跨过整像素。
+    const x = this.position.x = origin?.x ?? 0;
+    const y = this.position.y = origin?.y ?? 0;
     const start = this.geometry.getAttribute("instanceStart") as THREE.InterleavedBufferAttribute;
     const end = this.geometry.getAttribute("instanceEnd");
     this.geometry.instanceCount = Math.max(0, Math.min(points.length - 1, start.count));
     for (let i = 0; i < this.geometry.instanceCount; i++) {
       const a = points[i]!, b = points[i + 1]!;
-      start.setXYZ(i, a.x, a.y, a.z);
-      end.setXYZ(i, b.x, b.y, b.z);
+      start.setXYZ(i, a.x - x, a.y - y, a.z);
+      end.setXYZ(i, b.x - x, b.y - y, b.z);
     }
     // 两个属性共用交错缓冲。每次重算都会完整覆盖有效段，旧的脏区不必上传。
     start.data.clearUpdateRanges();
@@ -120,5 +145,7 @@ export class OrbitLine extends Line2 {
     }
     this.geometry.boundingSphere ??= new THREE.Sphere();
     this.geometry.boundingSphere.setFromPoints(points);
+    this.geometry.boundingSphere.center.x -= x;
+    this.geometry.boundingSphere.center.y -= y;
   }
 }

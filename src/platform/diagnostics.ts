@@ -6,7 +6,7 @@ import type { FrameLoop } from "./frameLoop";
 
 function emptyStats() {
   return { frames: 0, map: 0, loss: 0, missing: 0, stale: 0, recovered: 0,
-    maxCenter: 0, maxLengthError: 0, maxBounds: 0, maxGeometries: 0 };
+    maxCenter: 0, maxLengthError: 0, maxPathError: 0, maxBounds: 0, maxGeometries: 0 };
 }
 
 // 固定内存统计 0.1 ms 桶，极端长帧单独保留原始峰值。
@@ -91,6 +91,7 @@ export function attachDiagnostics(game: FlightGame, scene: FlightScene, loop: Fr
     if (sim.state.elapsed < before) stats.recovered++;
     stats.maxCenter = Math.max(stats.maxCenter, check.centerError);
     stats.maxLengthError = Math.max(stats.maxLengthError, check.lengthError);
+    stats.maxPathError = Math.max(stats.maxPathError, check.pathError);
     stats.maxBounds = Math.max(stats.maxBounds, check.mapExtent);
     stats.maxGeometries = Math.max(stats.maxGeometries, check.geometries);
     lastFrame = check.frame;

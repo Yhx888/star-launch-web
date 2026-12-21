@@ -509,12 +509,16 @@ export class FlightScene {
       centerError = Math.hypot(center.x * width, center.y * height) / 2;
       lengthError = Math.abs(Math.hypot((nose.x - nozzle.x) * width, (nose.y - nozzle.y) * height) / 2 - 112);
     }
+    const active = state.altitude > 0 && !state.landed && !state.crashed;
+    const error = active ? Math.max(this.prediction.inspectPath(this.camera), this.incoming.inspectPath(this.camera),
+      this.burnLine.inspectPath(this.camera)) : 0;
     const { render, memory } = this.renderer.info;
     return {
       frame: render.frame, geometries: memory.geometries,
       loss: this.renderer.getContext().isContextLost() || render.triangles === 0,
       stale: state !== this.renderedState,
-      missing: state.altitude > 0 && !state.landed && (!this.prediction.visible || !this.prediction.geometry.instanceCount),
+      missing: active && (!this.prediction.visible || !Number.isFinite(error)),
+      pathError: Number.isFinite(error) ? error * height / this.viewHeight : 0,
       centerError, lengthError, mapExtent
     };
   }

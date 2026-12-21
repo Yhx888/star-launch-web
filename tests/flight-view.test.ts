@@ -410,9 +410,11 @@ test.each([false, true])("发射至着陆每一帧检查火箭中心、箭长、
     if (!lines.length) missing++;
     for (const line of lines) {
       const end = line.geometry.getAttribute("instanceEnd");
+      // 相机和顶点必须在同一个坐标系中量取距离，包含线对象的世界变换。
+      const localCamera = line.worldToLocal(camera.position.clone());
       for (let i = 0; i < line.geometry.instanceCount; i++) {
-        maxBounds = Math.max(maxBounds, Math.abs(end.getX(i) - camera.position.x) / camera.right,
-          Math.abs(end.getY(i) - camera.position.y) / camera.top);
+        maxBounds = Math.max(maxBounds, Math.abs(end.getX(i) - localCamera.x) / camera.right,
+          Math.abs(end.getY(i) - localCamera.y) / camera.top);
       }
     }
     const zoom = previousHeight ? Math.abs(Math.log(camera.top / previousHeight)) : 0;
@@ -423,7 +425,8 @@ test.each([false, true])("发射至着陆每一帧检查火箭中心、箭长、
     if (path && state.altitude > 1000) {
       const end = path.geometry.getAttribute("instanceEnd");
       const k = Math.min(2, path.geometry.instanceCount - 1);
-      const dx = end.getX(k) - camera.position.x, dy = end.getY(k) - camera.position.y;
+      const localCamera = path.worldToLocal(camera.position.clone());
+      const dx = end.getX(k) - localCamera.x, dy = end.getY(k) - localCamera.y;
       if (Math.hypot(dx, dy) > 0.001) {
         const direction = Math.atan2(dy, dx);
         if (lastDirection) maxBend = Math.max(maxBend, Math.abs(Math.atan2(
@@ -525,5 +528,58 @@ test("验收接口读出真实绘制帧并能识别过时的状态、箭体长�
   const map = view.inspectFrame(sim.state);
   expect(map.mapExtent).toBeGreaterThan(0);
   expect(map.mapExtent).toBeLessThan(1);
+  view.dispose();
+});
+
+test("贴近月面时两种视角的线段缓冲都保留亚米位移，首尾点与投影相符", () => {
+  const { view, sim } = launch();
+  sim.enterFreeFlight();
+  const elapsed = 9400;
+  const center = moonPosition(elapsed);
+  const v = moonVelocity(elapsed);
+  const axis = { x: -0.8, y: 0.6 };
+  for (const map of [false, true]) {
+    if (map) view.toggleMapMode();
+    let maxError = 0;
+    for (let frame = 0; frame < 120; frame++) {
+      const r = MOON.radius + 6 - frame / 20;
+      const position = { x: center.x + r * axis.x, y: center.y + r * axis.y };
+      const velocity = { x: v.x - 3 * axis.x, y: v.y - 3 * axis.y };
+      const state = { ...sim.state, elapsed, position, velocity, angle: Math.atan2(axis.y, axis.x),
+        altitude: Math.hypot(position.x, position.y) - EARTH.radius, orbit: orbitalElements({ position, velocity }) };
+      render(view, state, frame / 60);
+      const points = paths()[0]!;
+      const impact = view.forecast!.approach!.sample;
+      const moon = moonPosition(impact.elapsed);
+      const end = { x: center.x + impact.position.x - moon.x, y: center.y + impact.position.y - moon.y };
+      for (const [actual, expected] of [[points[0]!, position], [points.at(-1)!, end]] as const) {
+        maxError = Math.max(maxError, Math.hypot(actual.x - expected.x * 1e-5, actual.y - expected.y * 1e-5) * 360 / camera.top);
+      }
+    }
+    expect.soft(maxError, map ? "地图" : "火箭视角").toBeLessThan(0.01);
+  }
+  view.dispose();
+});
+
+test("逐帧检查从实际顶点识别断裂、局部缺段和预估线意外隐藏", () => {
+  const { sim, view, to } = launch();
+  to(16_000);
+  view.toggleBurnPreview();
+  render(view, sim.state, 0);
+  const lines = world.children.filter((o): o is OrbitLine => o instanceof OrbitLine && o.visible);
+  expect(lines.length).toBe(3);
+  expect(view.inspectFrame(sim.state).pathError).toBeLessThan(0.01);
+  const main = lines[1]!;
+  const start = main.geometry.getAttribute("instanceStart");
+  const before = start.getX(3);
+  start.setX(3, before + 1);
+  expect(view.inspectFrame(sim.state).missing).toBe(true);
+  start.setX(3, before);
+  expect(view.inspectFrame(sim.state).missing).toBe(false);
+  lines[0]!.geometry.instanceCount--;
+  expect(view.inspectFrame(sim.state).missing).toBe(true);
+  lines[0]!.geometry.instanceCount++;
+  lines[2]!.visible = false;
+  expect(view.inspectFrame(sim.state).missing).toBe(true);
   view.dispose();
 });
