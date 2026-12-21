@@ -28,7 +28,7 @@ export function boundary<T extends Motion>(dt: number, at: (offset: number) => T
 }
 
 export function traceStep<T extends Motion>(
-  from: T, to: T, at: (offset: number) => T, trackApproach = false
+  from: Motion, to: T, at: (offset: number) => T, trackApproach = false
 ): { sample: T; impact?: Body; closest?: T } {
   let sample = to;
   let impact: Body | undefined, closest: T | undefined;

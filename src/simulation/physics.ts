@@ -1,5 +1,5 @@
 import type { Vector2 } from "./types";
-import { add, magnitude, normalize, scale } from "./vector";
+import { add, magnitude, scale } from "./vector";
 
 export const EARTH = {
   radius: 6_371_000,
@@ -37,7 +37,7 @@ export function moonVelocity(time: number): Vector2 {
 export function gravityAcceleration(position: Vector2): Vector2 {
   const radius = magnitude(position);
   if (radius < 1) return { x: 0, y: 0 };
-  return scale(normalize(position), -EARTH.mu / (radius * radius));
+  return scale(scale(position, 1 / radius), -EARTH.mu / (radius * radius));
 }
 
 // 缩距地月系统保留原有约 6000 km 的进近窗口，让自动驾驶有足够制动距离。
@@ -88,12 +88,12 @@ export function dragAcceleration(
   dragCoefficient: number,
   referenceArea: number
 ): Vector2 {
-  const speed = magnitude(velocity);
-  if (speed === 0 || altitude > 180_000) return { x: 0, y: 0 };
   const density = atmosphericDensity(altitude);
   if (density === 0) return { x: 0, y: 0 };
+  const speed = magnitude(velocity);
+  if (speed === 0) return { x: 0, y: 0 };
   const force = 0.5 * density * speed * speed * dragCoefficient * referenceArea;
-  return scale(normalize(velocity), -force / mass);
+  return scale(scale(velocity, 1 / speed), -force / mass);
 }
 
 export function combinedAcceleration(parts: Vector2[]): Vector2 {

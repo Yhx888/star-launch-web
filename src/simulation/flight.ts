@@ -1,9 +1,9 @@
 import { orbitalElements, mapOrbit } from "./orbit";
-import { EARTH, ANGULAR_DAMPING, atmosphericDensity, combinedAcceleration, dragAcceleration, moonVelocity, totalGravityAcceleration } from "./physics";
+import { EARTH, moonVelocity } from "./physics";
+import { advanceMotion } from "./dynamics";
 import { relativeMotion, traceStep } from "./world";
 import { trajectory, type Trajectory } from "./transfer";
 import type { FlightState, Motion, RocketConfig, Vector2 } from "./types";
-import { dot, magnitude, normalize } from "./vector";
 
 // 月面软着陆阈值：相对月球速度低于此值视为成功着陆而非坠毁
 export const MOON_LANDING_SPEED_LIMIT = 18;
@@ -48,82 +48,19 @@ export function separateStage(state: FlightState, config: RocketConfig): FlightS
   };
 }
 
-function integrate(state: FlightState, config: RocketConfig, dt: number): FlightState {
-  if (state.crashed || state.landed || dt <= 0) return state;
-  const stage = config.stages[state.currentStage];
-  if (!stage) return state;
-
-  const onPad = state.altitude <= 0.001 && state.velocity.x === 0 && state.velocity.y === 0;
-  if (onPad && (!state.ignited || state.throttle === 0)) {
-    // 静止分支不推进姿态，同时清零角速度，避免发射台上长按方向键累积的角速度在点火瞬间猛烈释放
-    return { ...state, elapsed: state.elapsed + dt, velocity: { x: 0, y: 0 }, angularVelocity: 0 };
-  }
-
-  const angularVelocity = state.angularVelocity * Math.exp(-ANGULAR_DAMPING * dt);
-  const angle = state.angle + (state.angularVelocity - angularVelocity) / ANGULAR_DAMPING;
-  const thrust = state.ignited ? stage.thrust * state.throttle / state.mass : 0;
-  const accelerationAt = (p: Vector2, v: Vector2, h: number, t: number, attitude: number) =>
-    combinedAcceleration([
-      totalGravityAcceleration(p, t),
-      dragAcceleration(v, h, state.mass, stage.dragCoefficient, stage.referenceArea),
-      { x: Math.cos(attitude) * thrust, y: Math.sin(attitude) * thrust }
-    ]);
-  const accelerationVector = accelerationAt(state.position, state.velocity, state.altitude, state.elapsed, state.angle);
-  if (onPad && dot(accelerationVector, normalize(state.position)) <= 0) {
-    return {
-      ...state,
-      velocity: { x: 0, y: 0 },
-      elapsed: state.elapsed + dt,
-      angularVelocity,
-      angle,
-      acceleration: 0,
-      dynamicPressure: 0
-    };
-  }
-  // 速度 Verlet。阻力依赖速度，末端先用预测速度求阻力，再校正速度。
-  const estimate = {
-    x: state.velocity.x + accelerationVector.x * dt,
-    y: state.velocity.y + accelerationVector.y * dt
-  };
-  const position = {
-    x: state.position.x + (state.velocity.x + estimate.x) * dt / 2,
-    y: state.position.y + (state.velocity.y + estimate.y) * dt / 2
-  };
-  const altitude = magnitude(position) - EARTH.radius;
-  const elapsed = state.elapsed + dt;
-  const finalAcceleration = accelerationAt(position, estimate, altitude, elapsed, angle);
-  const velocity = {
-    x: state.velocity.x + (accelerationVector.x + finalAcceleration.x) * dt / 2,
-    y: state.velocity.y + (accelerationVector.y + finalAcceleration.y) * dt / 2
-  };
-  const speed = magnitude(velocity);
-  const radialVel = (position.x * velocity.x + position.y * velocity.y) / magnitude(position);
-
-  return {
-    ...state,
-    position,
-    velocity,
-    angularVelocity,
-    angle,
-    altitude,
-    elapsed,
-    acceleration: magnitude(finalAcceleration),
-    dynamicPressure: 0.5 * atmosphericDensity(altitude) * speed * speed,
-    orbit: orbitalElements({ position, velocity }),
-    prevRadialVel: radialVel
-  };
-}
-
 export function stepFlight(state: FlightState, config: RocketConfig, dt: number): FlightState {
-  const next = integrate(state, config, dt);
-  if (next === state) return state;
+  const stage = config.stages[state.currentStage];
+  if (!stage || state.crashed || state.landed || dt <= 0) return state;
+  const at = (offset: number) => advanceMotion(state, stage, offset);
+  const next = at(dt);
   if (![next.altitude, next.velocity.x, next.velocity.y, next.elapsed].every(Number.isFinite)) {
     return { ...state, crashed: true, impact: "invalid", ignited: false, throttle: 0, angularVelocity: 0 };
   }
-  if (next.altitude === 0 && next.velocity.x === 0 && next.velocity.y === 0) return next;
-  const { sample, impact } = traceStep(state, next, offset => integrate(state, config, offset));
-  if (!impact) return next;
-  const stopped = { ...sample, impact, ignited: false, throttle: 0, angularVelocity: 0 };
+  if (next.altitude === 0 && next.velocity.x === 0 && next.velocity.y === 0) return { ...state, ...next };
+  const { sample, impact } = traceStep(state, next, at);
+  const resolved = { ...state, ...sample, orbit: orbitalElements(sample) };
+  if (!impact) return resolved;
+  const stopped = { ...resolved, impact, ignited: false, throttle: 0, angularVelocity: 0 };
   if (impact === "earth" || relativeMotion(sample, "moon").speed > MOON_LANDING_SPEED_LIMIT) {
     return { ...stopped, crashed: true };
   }
