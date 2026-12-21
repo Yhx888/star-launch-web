@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { anchorPredictionLine, cameraFollowFactor, cameraRadialBlend, closeOrbitLoop, flameMountY, flightViewHeight, generateStarPositions, launchCameraCenterY, launchSiteOpacity, lowAltitudeViewHeight, mapArrowScale, mapViewHeightForPrediction, MOON_VISUAL_RADIUS, projectPredictionLine, projectRocketPosition, projectScenePoint, projectTrajectoryPoint, rocketDisplayScale, stageBottomY, stageVisibility, visualAltitude } from "../src/render/scene";
-import { cameraFraming, fitTrajectoryView, mapApsides, OrbitLine, writeTrailBuffer } from "../src/render/scene";
+import { cameraFraming, fitTrajectoryView, mapApsides, OrbitLine, TrailGeometry, writeTrailBuffer } from "../src/render/scene";
 import { buildLaunchSite } from "../src/render/launchSite";
 import * as THREE from "three";
 import { EARTH, MOON, moonPosition } from "../src/simulation/physics";
@@ -450,6 +450,51 @@ test("轨迹重绘复用投影点，短弧和超长轨迹交替时不泄漏旧�
   const next = line.project(arc);
   expect(next.at(-1)).toBe(end);
   expect(line.geometry.instanceCount).toBe(1039);
+  line.geometry.dispose();
+  line.material.dispose();
+});
+
+
+test("连续飞行二十万次采样，环形航迹仅更新一个点，回绕后严格保留最后 520 个位置", () => {
+  const trail = new TrailGeometry();
+  const points = trail.getAttribute("position") as THREE.BufferAttribute;
+  const order = trail.getIndex()!;
+  const storage = points.array;
+  expect(points.count).toBe(520);
+  for (let i = 0; i < 200_000; i++) {
+    trail.append(i, -i, 0.1);
+    if (i % 2000 === 0) expect(points.updateRanges).toEqual([{ start: (i % 520) * 3, count: 3 }]);
+    points.clearUpdateRanges();
+  }
+  expect(points.array).toBe(storage);
+  expect(trail.getIndex()).toBe(order);
+  expect(trail.drawRange.count).toBe(520);
+  for (let i = 0; i < 520; i++) {
+    const slot = order.getX(trail.drawRange.start + i);
+    expect(points.getX(slot)).toBe(200_000 - 520 + i);
+    expect(points.getY(slot)).toBe(-points.getX(slot));
+  }
+  trail.append(199999.01, -199999, 0.1);
+  expect(points.updateRanges).toHaveLength(0);
+  trail.reset();
+  expect(trail.drawRange.count).toBe(0);
+  trail.append(199999.01, -199999, 0.1);
+  expect(trail.drawRange).toEqual({ start: 0, count: 1 });
+  for (let i = 0; i < 10_000; i++) trail.append(i, 0, 0);
+  expect(points.updateRanges).toEqual([{ start: 0, count: 520 * 3 }]);
+  trail.dispose();
+});
+
+test("预报从长轨道切到短弧只请求上传有效线段，隐藏后没有残留的上传请求", () => {
+  const line = new OrbitLine(0xffffff, 1);
+  line.project(Array.from({ length: 900 }, (_, x) => ({ x, y: 0 })));
+  const buffer = (line.geometry.getAttribute("instanceStart") as THREE.InterleavedBufferAttribute).data;
+  line.project([{ x: 2, y: 0 }, { x: 3, y: 0 }, { x: 4, y: 0 }]);
+  expect(buffer.updateRanges).toEqual([{ start: 0, count: 12 }]);
+  const version = buffer.version;
+  line.project([]);
+  expect(buffer.version).toBe(version);
+  expect(buffer.updateRanges).toEqual([]);
   line.geometry.dispose();
   line.material.dispose();
 });

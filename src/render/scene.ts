@@ -10,7 +10,7 @@ import {
   mapArrowScale, mapHeight, rocketPose, rocketVisualCenterY, stageBottomY
 } from "./framing";
 import { launchCameraCenterY, MOON_VISUAL_RADIUS, projectScenePoint } from "./projection";
-import { OrbitLine, writeTrailBuffer } from "./lines";
+import { OrbitLine, TrailGeometry } from "./lines";
 
 export { predictionTiming } from "../game/prediction";
 export * from "./projection";
@@ -46,7 +46,7 @@ export class FlightScene {
   private readonly mapArrow: THREE.Mesh;
   private readonly launchSite = new THREE.Group();
   private readonly launchMaterials: THREE.Material[] = [];
-  private readonly trailGeometry = new THREE.BufferGeometry();
+  private readonly trailGeometry = new TrailGeometry();
   private readonly trail: THREE.Line;
   private readonly incoming = new OrbitLine(0xb9cedc, 0.8);
   private readonly prediction = new OrbitLine(0x91f6ed, 0.96);
@@ -62,7 +62,7 @@ export class FlightScene {
   );
   private apsides: ReturnType<typeof mapApsides> = { ap: undefined, pe: undefined };
   private readonly stageMeshes: THREE.Object3D[] = [];
-  private readonly trailPoints: THREE.Vector3[] = [];
+  private lastTrailSample = -1;
   private moon!: THREE.Mesh;
   private earth!: THREE.Mesh;
   private stars!: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
@@ -118,10 +118,6 @@ export class FlightScene {
     this.rocket.add(this.flame);
     this.mapArrow = this.createMapArrow();
     this.scene.add(this.mapArrow);
-    const trailAttribute = new THREE.Float32BufferAttribute(new Float32Array(520 * 3), 3);
-    trailAttribute.setUsage(THREE.DynamicDrawUsage);
-    this.trailGeometry.setAttribute("position", trailAttribute);
-    this.trailGeometry.setDrawRange(0, 0);
     this.trail = new THREE.Line(this.trailGeometry, new THREE.LineBasicMaterial({ color: 0xf2c66d, transparent: true, opacity: 0.45 }));
     this.trail.position.z = -1;
     this.scene.add(this.trail);
@@ -328,14 +324,10 @@ export class FlightScene {
     }
 
     this.trail.visible = !state.landed && !this.mapMode;
-    if (this.trail.visible && state.altitude > 50 && Math.floor(elapsed * 12) % 2 === 0) {
-      const last = this.trailPoints.at(-1);
-      const spacing = this.viewHeight * 0.002;
-      if (!last || (last.x - x) ** 2 + (last.y - y) ** 2 > spacing ** 2) {
-        this.trailPoints.push(new THREE.Vector3(x, y, -0.5));
-        if (this.trailPoints.length > 520) this.trailPoints.shift();
-        writeTrailBuffer(this.trailPoints, this.trailGeometry);
-      }
+    const sample = Math.floor(elapsed * 30);
+    if (this.trail.visible && state.altitude > 50 && sample !== this.lastTrailSample) {
+      this.lastTrailSample = sample;
+      this.trailGeometry.append(x, y, this.viewHeight * 0.002);
     }
 
     if (!primary) {
@@ -418,8 +410,8 @@ export class FlightScene {
   toggleMapMode(): void {
     this.mapMode = !this.mapMode;
     this.renderedState = undefined;
-    this.trailPoints.length = 0;
-    this.trailGeometry.setDrawRange(0, 0);
+    this.lastTrailSample = -1;
+    this.trailGeometry.reset();
   }
 
   toggleBurnPreview(): void {
@@ -478,8 +470,8 @@ export class FlightScene {
   }
 
   resetFlightVisuals(): void {
-    this.trailPoints.length = 0;
-    writeTrailBuffer(this.trailPoints, this.trailGeometry);
+    this.lastTrailSample = -1;
+    this.trailGeometry.reset();
     this.displayedPrediction.length = 0;
     this.renderedState = undefined;
     this.forecast = this.extension = undefined;

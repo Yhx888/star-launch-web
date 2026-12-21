@@ -31,6 +31,49 @@ export function writeTrailBuffer(points: THREE.Vector3[], geometry: THREE.Buffer
   geometry.boundingSphere.setFromPoints(points);
 }
 
+const TRAIL_CAPACITY = 520;
+
+// 两遍相同的静态索引让跨越数组尾部的航迹也能一次画完，每次仅覆盖最旧的一个顶点。
+export class TrailGeometry extends THREE.BufferGeometry {
+  private readonly positions = new THREE.BufferAttribute(new Float32Array(TRAIL_CAPACITY * 3), 3);
+  private readonly last = new THREE.Vector3();
+  private cursor = 0;
+
+  constructor() {
+    super();
+    this.setAttribute("position", this.positions.setUsage(THREE.DynamicDrawUsage));
+    this.setIndex(Array.from({ length: TRAIL_CAPACITY * 2 }, (_, i) => i % TRAIL_CAPACITY));
+    this.boundingSphere = new THREE.Sphere();
+    this.reset();
+  }
+
+  reset(): void {
+    this.cursor = 0;
+    this.positions.clearUpdateRanges();
+    this.setDrawRange(0, 0);
+    this.boundingSphere!.makeEmpty();
+  }
+
+  append(x: number, y: number, spacing: number): void {
+    if (this.drawRange.count && (x - this.last.x) ** 2 + (y - this.last.y) ** 2 <= spacing ** 2) return;
+    this.last.set(x, y, -0.5);
+    this.boundingSphere!.expandByPoint(this.last);
+    this.positions.setXYZ(this.cursor, x, y, this.last.z);
+    const start = this.cursor * 3;
+    const pending = this.positions.updateRanges[0];
+    if (pending) {
+      // 不可见或显卡挂起期间可能积累多次写入，合并后范围仍受容量限制。
+      const end = Math.max(start + 3, pending.start + pending.count);
+      pending.start = Math.min(start, pending.start);
+      pending.count = end - pending.start;
+    } else this.positions.addUpdateRange(start, 3);
+    this.positions.needsUpdate = true;
+    this.cursor = (this.cursor + 1) % TRAIL_CAPACITY;
+    const count = Math.min(TRAIL_CAPACITY, this.drawRange.count + 1);
+    this.setDrawRange(count === TRAIL_CAPACITY ? this.cursor : 0, count);
+  }
+}
+
 const PATH_CAPACITY = 1040;
 
 /** WebGL 原生线宽常被限制成一个像素，用固定数量的实例化线段保持屏幕线宽。 */
@@ -61,7 +104,7 @@ export class OrbitLine extends Line2 {
   }
 
   updatePath(points: THREE.Vector3[]): void {
-    const start = this.geometry.getAttribute("instanceStart");
+    const start = this.geometry.getAttribute("instanceStart") as THREE.InterleavedBufferAttribute;
     const end = this.geometry.getAttribute("instanceEnd");
     this.geometry.instanceCount = Math.max(0, Math.min(points.length - 1, start.count));
     for (let i = 0; i < this.geometry.instanceCount; i++) {
@@ -69,8 +112,12 @@ export class OrbitLine extends Line2 {
       start.setXYZ(i, a.x, a.y, a.z);
       end.setXYZ(i, b.x, b.y, b.z);
     }
-    // 两个属性共用同一块交错缓冲区。
-    start.needsUpdate = true;
+    // 两个属性共用交错缓冲。每次重算都会完整覆盖有效段，旧的脏区不必上传。
+    start.data.clearUpdateRanges();
+    if (this.geometry.instanceCount > 0) {
+      start.data.addUpdateRange(0, this.geometry.instanceCount * start.data.stride);
+      start.needsUpdate = true;
+    }
     this.geometry.boundingSphere ??= new THREE.Sphere();
     this.geometry.boundingSphere.setFromPoints(points);
   }
