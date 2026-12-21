@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import rocketConfig from "../src/data/rocket.json";
 import { FixedStepSimulator } from "../src/game/simulator";
+import { EARTH } from "../src/simulation/physics";
 import { magnitude } from "../src/simulation/vector";
 
 test("诊断：轨道参数与位置速度一致性 + 姿态环收敛", () => {
@@ -15,8 +16,14 @@ test("诊断：轨道参数与位置速度一致性 + 姿态环收敛", () => {
       const s = sim.state;
       const r = magnitude(s.position);
       const v = magnitude(s.velocity);
-      console.log(`[t=${s.elapsed.toFixed(0)}s] |r|=${(r / 1000).toFixed(3)}km |v|=${v.toFixed(1)} a=${(s.orbit.semiMajorAxis / 1000).toFixed(0)}km apo=${(s.orbit.apoapsis / 1000).toFixed(0)} peri=${(s.orbit.periapsis / 1000).toFixed(0)} ecc=${s.orbit.eccentricity.toFixed(5)} ang=${s.angle.toFixed(3)} ω=${s.angularVelocity.toFixed(3)} thr=${s.throttle.toFixed(3)} phase=${sim.moonAutopilot.phase} scale=${sim.timeScale}`);
+      const a = s.orbit.semiMajorAxis;
+      expect(s.altitude).toBeCloseTo(r - EARTH.radius, 5);
+      expect(v * v).toBeCloseTo(EARTH.mu * (2 / r - 1 / a), 4);
+      expect(s.orbit.apoapsis + s.orbit.periapsis).toBeCloseTo(2 * (a - EARTH.radius), 3);
+      expect(Number.isFinite(s.angle + s.angularVelocity)).toBe(true);
     }
   }
-  expect(true).toBe(true);
+  expect(lastLog).toBeGreaterThan(9_000);
+  expect(sim.state.angularVelocity).toBe(0);
+  expect(sim.state.landed).toBe(true);
 });

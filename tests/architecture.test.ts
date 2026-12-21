@@ -84,3 +84,13 @@ test("视野计算可独立于 WebGL 和 DOM，场景不再承担动态线段缓
   const framing = readFileSync(join(dir, "framing.ts"), "utf8");
   expect(framing.match(/\b(?:window|document|THREE|three)\b/g)).toBeNull();
 });
+
+test("自动化用例没有固定用户目录和永远成功的断言", () => {
+  const violations: string[] = [];
+  for (const file of readdirSync(__dirname).filter(name => name.endsWith(".test.ts"))) {
+    const source = readFileSync(join(__dirname, file), "utf8");
+    if (/\b[A-Z]:[\\/]Users[\\/]/i.test(source)) violations.push(file + " 依赖本机路径");
+    if (/expect\(true\)\.toBe\(true\)/.test(source)) violations.push(file + " 缺少有效断言");
+  }
+  expect(violations).toEqual([]);
+});

@@ -19,5 +19,9 @@ test("诊断：自动驾驶抬升阶段时间倍率与轨道抬升追踪", () =>
     if (frame > 25_000 && !sim.state.orbit.stable) break;
   }
   console.log(`结束：phase=${sim.moonAutopilot.phase} h=${(sim.state.altitude / 1000).toFixed(1)}km landed=${sim.state.landed} crashed=${sim.state.crashed} 稳定轨道帧数=${orbitTime}`);
-  expect(true).toBe(true);
+  expect(orbitTime).toBeGreaterThan(0);
+  expect(sim.state.currentStage).toBe(2);
+  expect(sim.mission.freeFlight).toBe(true);
+  expect(sim.state.crashed).toBe(false);
+  expect(sim.state.landed).toBe(true);
 });

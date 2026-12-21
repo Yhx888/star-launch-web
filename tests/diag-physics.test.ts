@@ -29,5 +29,11 @@ test("纯物理：r=6515km v=7857 切向积分 5000s 的轨道形状", () => {
       console.log(`[t=${state.elapsed.toFixed(0)}s] |r|=${(magnitude(state.position) / 1000).toFixed(2)}km |v|=${magnitude(state.velocity).toFixed(1)} apo=${(state.orbit.apoapsis / 1000).toFixed(0)} peri=${(state.orbit.periapsis / 1000).toFixed(0)} ecc=${state.orbit.eccentricity.toFixed(4)} dMoon=${(dMoon / 1000).toFixed(0)}km`);
     }
   }
-  expect(true).toBe(true);
+  expect(state.elapsed).toBeCloseTo(5000, 4);
+  expect(state.orbit.stable).toBe(true);
+  expect(state.orbit.eccentricity).toBeLessThan(0.02);
+  expect(state.altitude).toBeGreaterThan(100_000);
+  expect(state.position.x).toBeLessThan(0);
+  expect(state.position.y).toBeGreaterThan(0);
+  expect(state.crashed).toBe(false);
 });
