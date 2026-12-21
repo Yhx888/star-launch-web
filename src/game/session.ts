@@ -66,7 +66,9 @@ export class FlightSession {
     else if (code === "KeyT" && sim.mission.freeFlight && !sim.controls.autopilot) sim.cycleTimeScale();
     else if (code === "KeyA" || code.startsWith("Arrow")) {
       sim.setControls(applyKeyAction(sim.controls, code, true));
-      sim.state = nudgeFlightForKey(sim.state, code);
+      const before = sim.state;
+      sim.state = nudgeFlightForKey(before, code);
+      sim.mission.onThrottleChange(sim.state, before.throttle > 0);
     }
   }
 

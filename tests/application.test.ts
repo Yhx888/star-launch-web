@@ -146,3 +146,40 @@ test("下落穿过太空边界不覆盖上升时能继续点火的检查点", ()
   expect(sim.state.prevRadialVel).toBeGreaterThan(0);
   expect(sim.state.ignited).toBe(false);
 });
+
+test("轨道微调最后一次短按收油与持续收油一样保存新轨道，同帧恢复和回放都不丢失", () => {
+  const game = new FlightGame(config, true);
+  game.command("Orbit");
+  game.session.record();
+  const sim = game.session.sim;
+  game.command("Space");
+  game.command("ArrowDown");
+  for (let frame = 0; frame < 69; frame++) game.advance(1 / 60);
+  game.command("ArrowDown", false);
+  expect(sim.state.throttle).toBeGreaterThan(0);
+  expect(sim.state.throttle).toBeLessThan(0.02);
+  game.command("ArrowDown");
+  game.command("ArrowDown", false);
+  const stopped = sim.snapshot().state;
+  expect(stopped.throttle).toBe(0);
+  expect(stopped.orbit.stable).toBe(true);
+  expect(stopped.orbit.apoapsis).toBeGreaterThan(450_000);
+  game.command("KeyR");
+  expect(sim.state).toEqual(stopped);
+  const tape = JSON.parse(JSON.stringify(game.session.stop()));
+  expect(replayFlight(config, tape).snapshot()).toEqual(sim.snapshot());
+});
+
+test("未点火时只调整油门刻度不应覆盖已有轨道检查点", () => {
+  const game = new FlightGame(config, true);
+  game.command("Orbit");
+  const original = game.session.sim.snapshot().state;
+  game.advance(0.1);
+  game.command("ArrowUp");
+  game.advance(0.1);
+  game.command("ArrowUp", false);
+  game.command("ArrowDown");
+  game.advance(0.1);
+  game.command("KeyR");
+  expect(game.session.sim.state).toEqual(original);
+});
