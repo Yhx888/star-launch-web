@@ -1,4 +1,5 @@
-import { EARTH, ANGULAR_DAMPING, atmosphericDensity, dragAcceleration, totalGravityAcceleration } from "./physics";
+import { EARTH, ANGULAR_DAMPING, atmosphericDensity, dragAcceleration } from "./physics";
+import { coastGravity, primaryBody, sphereCrossing, type Body } from "./world";
 import type { Motion, RocketStageConfig, Vector2 } from "./types";
 import { dot, magnitude, normalize } from "./vector";
 
@@ -12,6 +13,16 @@ interface VehicleMotion extends Motion {
 
 /** 从同一初态可求任意步内时刻。轨道、接触判定与任务规则均在步外结算。 */
 export function advanceMotion(state: VehicleMotion, stage: RocketStageConfig, dt: number) {
+  if (state.gravityModel !== "patched") return advanceSegment(state, stage, dt);
+  const body = primaryBody(state);
+  const at = (offset: number) => advanceSegment(state, stage, offset, body);
+  const next = at(dt);
+  const edge = sphereCrossing(state, next, at, body);
+  if (!edge) return next;
+  return advanceSegment({ ...state, ...edge }, stage, next.elapsed - edge.elapsed, body === "moon" ? "earth" : "moon");
+}
+
+function advanceSegment(state: VehicleMotion, stage: RocketStageConfig, dt: number, body?: Body) {
   const altitudeAtStart = magnitude(state.position) - EARTH.radius;
   const onPad = altitudeAtStart <= 0.001 && state.velocity.x === 0 && state.velocity.y === 0;
   const supported = () => ({
@@ -26,7 +37,7 @@ export function advanceMotion(state: VehicleMotion, stage: RocketStageConfig, dt
   const angle = state.angle + (state.angularVelocity - angularVelocity) / ANGULAR_DAMPING;
   const thrust = state.ignited ? stage.thrust * state.throttle / state.mass : 0;
   const accelerationAt = (p: Vector2, v: Vector2, h: number, t: number, attitude: number) => {
-    const gravity = totalGravityAcceleration(p, t);
+    const gravity = coastGravity(p, t, body);
     const drag = dragAcceleration(v, h, state.mass, stage.dragCoefficient, stage.referenceArea);
     return {
       x: gravity.x + drag.x + Math.cos(attitude) * thrust,

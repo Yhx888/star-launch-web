@@ -1,6 +1,8 @@
 import type { FlightPhase, FlightState } from "../simulation/types";
 import type { MoonMissionPhase } from "../game/autopilot";
-import { MOON, MOON_SOI_RADIUS, distanceToMoonSurface, moonVelocity } from "../simulation/physics";
+import { MOON, MOON_SOI_RADIUS } from "../simulation/physics";
+import { relativeMotion } from "../simulation/world";
+import type { PathEnd } from "../simulation/transfer";
 import { formatAltitude, formatSpeed } from "./format";
 
 export interface FlightGuidance {
@@ -24,12 +26,31 @@ export function autopilotPhaseTitle(missionPhase: MoonMissionPhase): string {
   return AUTOPILOT_PHASE_GUIDANCE[missionPhase].title;
 }
 
-export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot: boolean, missionPhase?: MoonMissionPhase, waitSeconds?: number): FlightGuidance {
+export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot: boolean,
+  missionPhase?: MoonMissionPhase, waitSeconds?: number, end?: PathEnd): FlightGuidance {
   if (state.landed) {
     return {
       title: "月面着陆完成",
       detail: "相对月面速度 0 m/s。按 R 返回轨道，或按 Esc 重新发射。"
     };
+  }
+  const { gap, speed, radial } = relativeMotion(state, "moon");
+  if (gap < MOON_SOI_RADIUS - MOON.radius) {
+    const telemetry = `距月面 ${formatAltitude(gap)} · 相对速度 ${formatSpeed(speed)}。\n`;
+    if (!autopilot && end === "lunar-closed") {
+      return { title: "环绕月球", detail: telemetry + "按 M 查看轨道，按 A 自动降落。" };
+    }
+    if (!autopilot && radial > 0 && end !== "moon-impact") {
+      return { title: "正在离月", detail: telemetry + (end === "earth-impact"
+        ? "继续滑行将落回地表，按 R 恢复检查点。" : "按 M 查看后续轨迹，按 R 恢复检查点。") };
+    }
+    return {
+      title: autopilot ? AUTOPILOT_PHASE_GUIDANCE[missionPhase === "CRUISE" ? "CRUISE" : "DESCENT"].title : "月面进近",
+      detail: telemetry + (autopilot ? "自动调节推力，减速至软着陆。" : "按 A 自动降落，或逆向制动至 18 m/s 以内。")
+    };
+  }
+  if (!autopilot && end === "earth-impact" && phase === "FREE_FLIGHT") {
+    return { title: "返回地球", detail: "继续滑行将落回地表。按 T 调整倍率，按 R 返回轨道检查点。" };
   }
   if (!autopilot && !Number.isFinite(state.orbit.apoapsis)) {
     return {
@@ -37,16 +58,6 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
       detail: state.ignited && state.throttle > 0
         ? "按住 ↓ 收油。要返回地球轨道，可逆向制动或按 R 恢复检查点。"
         : "沿速度反方向点火减速，或按 R 恢复检查点。"
-    };
-  }
-  const gap = distanceToMoonSurface(state.position, state.elapsed);
-  if (gap < MOON_SOI_RADIUS - MOON.radius) {
-    const moonV = moonVelocity(state.elapsed);
-    const speed = Math.hypot(state.velocity.x - moonV.x, state.velocity.y - moonV.y);
-    return {
-      title: autopilot ? AUTOPILOT_PHASE_GUIDANCE[missionPhase === "CRUISE" ? "CRUISE" : "DESCENT"].title : "月面进近",
-      detail: `距月面 ${formatAltitude(gap)} · 相对速度 ${formatSpeed(speed)}。\n` +
-        (autopilot ? "自动调节推力，减速至软着陆。" : "按 A 自动降落，或逆向制动至 18 m/s 以内。")
     };
   }
   if (autopilot && missionPhase === "ASCENT") {

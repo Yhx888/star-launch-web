@@ -21,14 +21,14 @@ export class FixedStepSimulator {
   private previousPhase: FlightPhase = "READY";
   private prevAutopilot = false;
 
-  constructor(readonly config: RocketConfig) {
+  constructor(readonly config: RocketConfig, private readonly gravityModel: FlightState["gravityModel"] = "perturbed") {
     const positive = (n: number) => Number.isFinite(n) && n > 0;
     if (!positive(config.payloadMass) || config.stages.length !== 3 || config.stages.some(stage =>
       !positive(stage.wetMass) || !positive(stage.thrust) || !positive(stage.referenceArea)
       || !Number.isFinite(stage.dragCoefficient) || stage.dragCoefficient < 0)) {
       throw new Error("三级火箭配置无效");
     }
-    this.state = createInitialFlightState(config);
+    this.state = createInitialFlightState(config, gravityModel);
     this.mission = new MissionController(this.state);
     this.moonAutopilot = new MoonMissionAutopilot(config);
   }
@@ -82,7 +82,7 @@ export class FixedStepSimulator {
   }
 
   restart(): void {
-    this.state = createInitialFlightState(this.config);
+    this.state = createInitialFlightState(this.config, this.gravityModel);
     this.controls = createControlState();
     this.clock.pending = 0;
     this.timeScale = 1;
@@ -103,7 +103,7 @@ export class FixedStepSimulator {
     const currentStage = this.config.stages.length - 1;
     const mass = massForStage(this.config, currentStage);
     this.state = {
-      ...createInitialFlightState(this.config),
+      ...createInitialFlightState(this.config, this.gravityModel),
       position,
       velocity,
       angle: 0,

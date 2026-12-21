@@ -1,11 +1,50 @@
 import { expect, test } from "vitest";
 import { EARTH, MOON, moonPosition, moonVelocity, distanceToMoonSurface } from "../src/simulation/physics";
 import config from "../src/data/rocket.json";
-import { createInitialFlightState, stepFlight } from "../src/simulation/flight";
+import { FlightPredictions } from "../src/game/prediction";
+import { createInitialFlightState, forecastFlight, massForStage, stepFlight } from "../src/simulation/flight";
 import { predictTransfer } from "../src/simulation/transfer";
 import { circularOrbitSpeed, mapOrbit, orbitalElements } from "../src/simulation/orbit";
-import { forecastFlight } from "../src/simulation/flight";
-import { returning, escaping, lunarImpact } from "./flight-cases";
+import { returning, escaping, lunarImpact, lunarDeparture } from "./flight-cases";
+
+// 独立四阶积分按牛顿引力直接项、间接项与指数大气算到地表，0.25 和 0.0625 秒步长交叉核对。
+test.each([
+  [0, 10988.045936, 721936.625, -6329964.337],
+  [1, 10989.015422, 722060.386, -6329950.221],
+  [2, 10990.032967, 722194.780, -6329934.889]
+] as const)("离月关机返地使用当前级阻力，级段索引 %i", (currentStage, elapsed, x, y) => {
+  const state = { ...createInitialFlightState(config), ...lunarDeparture, altitude: 15_683_100,
+    currentStage, mass: massForStage(config, currentStage) };
+  const path = new FlightPredictions(config).read(state, false).primary!;
+  const end = path.samples.at(-1)!;
+  expect(path.end).toBe("earth-impact");
+  expect(Math.hypot(end.position.x - x, end.position.y - y)).toBeLessThan(1);
+  expect(Math.abs(end.elapsed - elapsed)).toBeLessThan(0.005);
+  expect(forecastFlight(state, config, 36_000, 1).samples.at(-1)).toEqual(end);
+});
+
+test("离月到触地，真空滑行和再入途中重算都与 120 Hz 实飞一致", { timeout: 20_000 }, () => {
+  let state = { ...createInitialFlightState(config), ...lunarDeparture, altitude: 15_683_100,
+    currentStage: 2, mass: massForStage(config, 2) };
+  const forecasts = new FlightPredictions(config);
+  const end = () => forecasts.read(state, false).primary!.samples.at(-1)!;
+  const impacts = [end()];
+  for (let i = 0; i < 1_200_000 && !state.crashed; i++) {
+    const previous = state.altitude;
+    state = stepFlight(state, config, 1 / 120);
+    if (i === 1_079_999) {
+      expect(Math.hypot(state.position.x - 6_522_375.754, state.position.y + 6_373_399.871)).toBeLessThan(1);
+    }
+    if (previous > 10_000 && state.altitude <= 10_000) impacts.push(end());
+  }
+  expect(state.impact).toBe("earth");
+  expect(impacts).toHaveLength(2);
+  for (const contact of impacts) {
+    expect.soft(Math.hypot(contact.position.x - state.position.x, contact.position.y - state.position.y)).toBeLessThan(1);
+    expect.soft(Math.abs(contact.elapsed - state.elapsed)).toBeLessThan(0.005);
+    expect.soft(Math.hypot(contact.velocity.x - state.velocity.x, contact.velocity.y - state.velocity.y)).toBeLessThan(0.1);
+  }
+});
 
 test("两张地图基准分别对应长周期回落和地心逃逸，均不能误报撞月", () => {
   const fall = predictTransfer(returning, 36_000, 60_000_000);

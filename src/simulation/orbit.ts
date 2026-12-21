@@ -1,5 +1,6 @@
 import { EARTH, MOON, MOON_SOI_RADIUS, ANGULAR_DAMPING, distanceToMoonSurface, gravityAcceleration, moonInfluenceWeight, moonPerturbationAcceleration, moonPosition, moonVelocity } from "./physics";
-import { predictTransfer, trajectory, type Trajectory } from "./transfer";
+import { predictTransfer, trajectory, type Airframe, type Trajectory } from "./transfer";
+import { primaryBody, relativeMotion } from "./world";
 import type { FlightState, Motion, OrbitalElements, Vector2 } from "./types";
 import { dot, magnitude } from "./vector";
 
@@ -387,9 +388,34 @@ function departureArc(position: Vector2, velocity: Vector2, orbit: OrbitalElemen
   return points;
 }
 
+function lunarEllipse(state: Motion): Trajectory | undefined {
+  if (state.gravityModel !== "patched" || primaryBody(state) !== "moon") return;
+  const { speed, gap, radial } = relativeMotion(state, "moon");
+  const r = gap + MOON.radius;
+  const a = 1 / (2 / r - speed ** 2 / MOON.mu);
+  if (!(a > 0 && a < MOON_SOI_RADIUS)) return;
+  const e = Math.hypot(1 - r / a, radial / Math.sqrt(a * MOON.mu));
+  if (a * (1 - e) <= MOON.radius || a * (1 + e) >= MOON_SOI_RADIUS) return;
+  // 整圈不出影响球时直接按月心椭圆采样，避免长周期被数值预报的时间上限截断。
+  const m = moonPosition(state.elapsed), v = moonVelocity(state.elapsed);
+  const relative = {
+    position: { x: state.position.x - m.x, y: state.position.y - m.y },
+    velocity: { x: state.velocity.x - v.x, y: state.velocity.y - v.y },
+    elapsed: state.elapsed
+  };
+  const { samples } = ellipse(relative, a, e, MOON.mu, true);
+  const inertial = samples.map(({ position, velocity, elapsed }, i) => {
+    if (!i) return state;
+    const center = moonPosition(elapsed), speed = moonVelocity(elapsed);
+    return { position: { x: center.x + position.x, y: center.y + position.y },
+      velocity: { x: speed.x + velocity.x, y: speed.y + velocity.y }, elapsed, gravityModel: state.gravityModel };
+  });
+  return trajectory(inertial, "lunar-closed");
+}
+
 /** 两种视角共用的瞬时轨道。反向段是当前圆锥曲线的延长线，与实际航迹分开。 */
 export function mapOrbit(
-  state: Motion & { orbit: OrbitalElements }
+  state: Motion & { orbit: OrbitalElements }, vehicle?: Airframe
 ): Trajectory & { behind: Vector2[] } {
   const { position, velocity, orbit } = state;
   if (!Number.isFinite(position.x + position.y + velocity.x + velocity.y + state.elapsed + orbit.eccentricity)) {
@@ -400,10 +426,24 @@ export function mapOrbit(
   const pe = orbit.periapsis + EARTH.radius;
   const period = 2 * Math.PI * Math.sqrt(a ** 3 / EARTH.mu);
   let forward: Trajectory | undefined;
-  if (ap >= MOON.orbitRadius - MOON_SOI_RADIUS && (pe <= MOON.orbitRadius + MOON_SOI_RADIUS || !Number.isFinite(a))) {
+  const transfer = ap >= MOON.orbitRadius - MOON_SOI_RADIUS && pe <= MOON.orbitRadius + MOON_SOI_RADIUS;
+  const reentry = vehicle && orbit.periapsis < 0 && dot(position, velocity) < 0
+    && magnitude(position) < EARTH.radius + EARTH.atmosphereHeight;
+  if (transfer || !Number.isFinite(a) || reentry) {
     const limit = Math.max(CONIC_MAX_RADIUS, magnitude(position) * 1.5);
-    // 月球摄动会改变回落时刻。可能撞地时不能把起始地心周期当作飞行终点。
-    forward = predictTransfer(state, orbit.periapsis < 0 || !Number.isFinite(period) ? 36_000 : period, limit);
+    const local = lunarEllipse(state);
+    if (local) return { ...local, behind: [] };
+    // 高椭圆一圈可能超过十小时。按轨道周期给足返程时间，仍以空间和积分步数约束开销。
+    const patched = state.gravityModel === "patched";
+    const cycle = Number.isFinite(period) ? period : 36_000;
+    const horizon = orbit.periapsis < 0 ? Math.max(36_000, cycle) : cycle;
+    forward = predictTransfer(state, patched ? horizon : Math.min(36_000, horizon), limit, patched ? 4096 : 2400, vehicle);
+    // 只扫过月球轨道带、整圈没有交会的太空轨道仍按瞬时根数显示，避免大气微阻力留下细缝。
+    if (state.gravityModel === "patched" && forward.end === "time" && orbit.periapsis >= 100_000
+      && forward.samples.at(-1)!.elapsed >= state.elapsed + period
+      && forward.samples.every(s => distanceToMoonSurface(s.position, s.elapsed) > MOON_SOI_RADIUS - MOON.radius)) {
+      return ellipse(state, a, e, EARTH.mu, true);
+    }
     if (e < 1e-8) return { ...forward, behind: [] };
     if (ap > limit) {
       const behind = dot(position, velocity) > 0 ? departureArc(position, velocity, orbit) : [];
@@ -411,13 +451,18 @@ export function mapOrbit(
     }
   }
 
-  // 统一以偏近点角参数化地心椭圆，开普勒方程给出物理时刻，导数给出速度。
-  const closed = orbit.periapsis >= 0;
+  return ellipse(state, a, e, EARTH.mu, orbit.periapsis >= 0, forward);
+}
+
+// 以偏近点角参数化，开普勒方程给出物理时刻，导数给出速度。
+function ellipse(state: Motion, a: number, e: number, mu: number, closed: boolean, forward?: Trajectory) {
+  const { position, velocity } = state;
+  const period = 2 * Math.PI * Math.sqrt(a ** 3 / mu);
   const h = position.x * velocity.y - position.y * velocity.x;
-  const b = h * Math.sqrt(a / EARTH.mu);
-  const n = Math.sqrt(EARTH.mu / a ** 3);
+  const b = h * Math.sqrt(a / mu);
+  const n = Math.sqrt(mu / a ** 3);
   const surface = closed ? 0 : Math.acos(Math.min(1, Math.max(-1, (1 - EARTH.radius / a) / e)));
-  const anomaly = Math.atan2(dot(position, velocity) / Math.sqrt(EARTH.mu * a), 1 - magnitude(position) / a);
+  const anomaly = Math.atan2(dot(position, velocity) / Math.sqrt(mu * a), 1 - magnitude(position) / a);
   const start = anomaly < 0 ? anomaly + 2 * Math.PI : anomaly;
   const rotation = Math.atan2(position.y, position.x) - Math.atan2(b * Math.sin(start), a * (Math.cos(start) - e));
   const cos = Math.cos(rotation), sin = Math.sin(rotation);
@@ -439,7 +484,7 @@ export function mapOrbit(
         const elapsed = state.elapsed + (angle - start - e * (s - Math.sin(start))) / n;
         if (elapsed <= samples.at(-1)!.elapsed) continue;
         const rate = n / (1 - e * c);
-        samples.push({ position: p, velocity: rotate(-a * s * rate, b * c * rate), elapsed });
+        samples.push({ position: p, velocity: rotate(-a * s * rate, b * c * rate), elapsed, gravityModel: state.gravityModel });
       }
       from = to;
     };
@@ -454,7 +499,7 @@ export function mapOrbit(
   }
   if (forward) return { ...forward, behind };
   sampleArc(closed ? start + 2 * Math.PI : 2 * Math.PI - surface, false);
-  if (closed) samples[samples.length - 1] = { position, velocity, elapsed: state.elapsed + period };
+  if (closed) samples[samples.length - 1] = { position, velocity, elapsed: state.elapsed + period, gravityModel: state.gravityModel };
   return { ...trajectory(samples, closed ? "closed" : "earth-impact"), behind };
 }
 

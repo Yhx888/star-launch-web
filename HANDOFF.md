@@ -22,7 +22,28 @@ npm run dev
 
 首次进入发射台会自动显示飞行手册；飞行过程中右下角持续显示当前目标，工具栏的问号按钮可随时重新打开手册。
 
-## 当前状态（2026-12-22，检查点、双视角轨迹和全程验收）
+## 当前状态（2026-12-22，地月分段引力与离月返地）
+
+在 `refactor/game-runtime` 的 `4ff39e9` 上继续。正式入口采用移动影响球，旧回放仍可按地月摄动模型推进。保留原有缩距、火箭、美术和浏览器入口。
+
+- [引力和换段](src/simulation/world.ts) 同时供 120 Hz 实飞和远距预报使用。月心段在随月参考系中满足二体运动。点火、再入和跨天体的全程曲线不能用一条椭圆代替。
+- [轨迹预报](src/simulation/orbit.ts) 为整圈留在影响球内的轨道计算月心椭圆。远地点扫过月球轨道带时先判定是否交会。长周期弹道按周期覆盖返程，仍有显示范围和 4096 步上限。再入计入当前级阻力。
+- [投影](src/render/trajectory.ts) 按整条预报是否留在近月区判断是否随月。旧投影把离月返地的落点也跟着未来月球平移，导致回环和悬空断线。手动指引随预报更新，方向键接管立即替换旧提示。
+- 先用 `npm test -- tests/patched-flight.test.ts tests/flight-core.test.ts tests/flight-stress.test.ts tests/flight-view.test.ts` 在无浏览器环境复测物理、预报、镜头与线段。重点用例包括[截图近似初态](tests/flight-cases.ts)中的 `lunarDeparture`、奔月点火第 9294 帧、长周期样本 247 和移动月球进出边界。完整构建后集中做三视口验收。
+
+### 验证结果
+
+- `npm run verify` 通过 33 个文件共 268 项测试、两轮类型检查、生产构建和 2 项静态检查。5 项资源逐项 gzip 共 165.5 KiB，Three.js 分块 517.54 kB 仍有 Vite 体积提示。
+- `npm run benchmark` 在 30、60、120、144 Hz 和混合帧间隔下均稳定入轨、软着陆并可返回轨道，按输入间隔累计 291.37–291.84 秒。新旧模型各 1,996 个有效初态、1,000 组随机操作回放，合计 1,381,702 个预报点。新模型有 11 次时限截止和 1 次积分步数截止，界面标为继续延伸。
+- 内置浏览器生产版以固定 60 Hz 输入检查 1024×768、1280×720、1440×900。每种视口统计手动入轨 5,089 帧、离月到低空 8,048 帧、自动登月 17,503 帧，合计 91,920 帧。没有渲染丢失、缺线、陈旧预报或意外恢复。可见线段最大顶点误差低于 0.000042 CSS 像素。另检查手册、接管、暂停、切换视角、两次分级、触地恢复、登月后返回轨道和重发。控制台无项目警告及错误。本轮未计量实时 FPS。
+- 通过本机诊断载入按截图反推的近似位置和速度。三级关机案例的预报落点与 120 Hz 实飞相差约 3.2 mm。该数值仅代表这组初态在游戏模型内的吻合程度。验收时使用独立预览端口，验收后关闭，保留原开发服务。
+- 关键画面见[离月地图](screenshots/2026-12-22/patched/1280-departure-map.jpg)、[火箭近景](screenshots/2026-12-22/patched/1280-departure-rocket.jpg)、[奔月点火](screenshots/2026-12-22/patched/1280-9294.jpg)、[地月交会](screenshots/2026-12-22/patched/1440-approach.jpg)和[月面着陆](screenshots/2026-12-22/patched/1024-LANDED.jpg)。
+
+### 公开资料与独立实现
+
+[分段二体教材](https://orbital-mechanics.space/interplanetary-maneuvers/introduction.html) 说明按主天体分段的适用条件。[Orekit](https://www.orekit.org/site-orekit-latest/apidocs/org/orekit/propagation/events/RelativeDistanceDetector.html) 提供移动目标距离事件的参照。[poliastro](https://github.com/poliastro/poliastro/blob/main/tests/tests_twobody/test_propagation.py) 和 [Moonshot](https://github.com/dgreenheck/moonshot) 提供轨道传播对照、完整任务验收的参考。SFS [社区说明](https://spaceflight-simulator.fandom.com/wiki/Gravitational_sphere_of_influence) 仅用来理解玩法。公开资料无法确认原作内部实现，本项目未引入第三方游戏代码或新增依赖。
+
+## 上一轮（2026-12-22，检查点、双视角轨迹和全程验收）
 
 本地分支 `refactor/game-runtime` 从 `1bed129` 继续，代码和测试到 `cfc3cbb`。本轮保留 Web 平台、物理参数和美术。开发与验收服务已关闭，默认播放设备仍静音。
 

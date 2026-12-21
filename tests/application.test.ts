@@ -97,6 +97,18 @@ test("发射台等待不消耗航程或改变月球相位，点火和自动驾�
   }
 });
 
+test("方向键接管立即替换自动驾驶提示，普通手动调整不重复提示", () => {
+  const game = new FlightGame(config, true);
+  game.command("Orbit");
+  for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) {
+    expect(game.command("KeyA")).toBe("automatic");
+    expect(game.command(key)).toBe("manual");
+    game.command(key, false);
+    expect(game.command(key)).toBeUndefined();
+    game.command(key, false);
+  }
+});
+
 test("接管高倍率巡航立即回到一倍，下一次手动调速不会被首个物理步吞掉", () => {
   for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA"]) {
     const game = new FlightGame(config, true);

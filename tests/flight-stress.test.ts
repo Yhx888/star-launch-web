@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import config from "../src/data/rocket.json";
 import { FlightSession, replayFlight } from "../src/game/session";
 import { FixedStepSimulator } from "../src/game/simulator";
+import { massForStage } from "../src/simulation/flight";
 import { EARTH, MOON, distanceToMoonSurface } from "../src/simulation/physics";
 import { mapOrbit, orbitalElements } from "../src/simulation/orbit";
 
@@ -12,7 +13,7 @@ function generator(seed: number) {
   };
 }
 
-test("固定种子检查两千组低空、近圆、临界逃逸与地月转移的端点和时间顺序", { timeout: 30_000 }, () => {
+test.each(["patched", "perturbed"] as const)("%s 固定种子检查两千组低空、近圆、临界逃逸与地月转移的端点和时间顺序", { timeout: 30_000 }, gravityModel => {
   const random = generator(230511);
   const counts = new Map<string, number>();
   let checked = 0;
@@ -31,7 +32,9 @@ test("固定种子检查两千组低空、近圆、临界逃逸与地月转移�
     const velocity = { x: speed * Math.cos(heading), y: speed * Math.sin(heading) };
     const orbit = orbitalElements({ position, velocity });
     const before = performance.now();
-    const path = mapOrbit({ position, velocity, orbit, elapsed });
+    const stage = i % config.stages.length;
+    const vehicle = gravityModel === "patched" ? { stage: config.stages[stage]!, mass: massForStage(config, stage) } : undefined;
+    const path = mapOrbit({ position, velocity, orbit, elapsed, gravityModel }, vehicle);
     durations.push(performance.now() - before);
     const last = path.samples.at(-1)!;
     counts.set(path.end, (counts.get(path.end) ?? 0) + 1);
@@ -41,7 +44,7 @@ test("固定种子检查两千组低空、近圆、临界逃逸与地月转移�
     let prev = -Infinity;
     for (const s of path.samples) {
       const p = s.position;
-      if (!(s.elapsed > prev && Number.isFinite(p.x + p.y + s.velocity.x + s.velocity.y) &&
+      if (!(s.gravityModel === gravityModel && s.elapsed > prev && Number.isFinite(p.x + p.y + s.velocity.x + s.velocity.y) &&
           Math.hypot(p.x, p.y) >= EARTH.radius - 0.01 && distanceToMoonSurface(p, s.elapsed) >= -0.01)) {
         throw new Error(tag + " 时间倒退、数值发散或飞入天体 " + JSON.stringify(s));
       }
@@ -59,11 +62,11 @@ test("固定种子检查两千组低空、近圆、临界逃逸与地月转移�
   expect(counts.size).toBeGreaterThanOrEqual(5);
 });
 
-test("一千组随机操作在可变帧率和恢复后仍可逐段复现", { timeout: 30_000 }, () => {
+test.each(["patched", "perturbed"] as const)("%s 一千组随机操作在可变帧率和恢复后仍可逐段复现", { timeout: 30_000 }, gravityModel => {
   const random = generator(3112);
   const keys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "KeyA", "KeyR", "KeyT", "Escape"];
   for (let i = 0; i < 1000; i++) {
-    const session = new FlightSession(new FixedStepSimulator(config));
+    const session = new FlightSession(new FixedStepSimulator(config, gravityModel));
     session.input(i % 2 ? "Space" : "Orbit");
     session.record();
     for (let k = 0; k < 12; k++) {

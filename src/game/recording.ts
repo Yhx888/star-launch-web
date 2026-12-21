@@ -37,6 +37,7 @@ function validFlight(state: FlightState, config: RocketConfig): boolean {
       !(state.currentStage === config.stages.length - 1 && state.initialMass === state.mass))
     || ![state.ignited, state.crashed, state.landed].every(v => typeof v === "boolean")) return false;
   if (state.crashed || state.impact !== (state.landed ? "moon" : undefined)) return false;
+  if (state.gravityModel !== undefined && state.gravityModel !== "patched" && state.gravityModel !== "perturbed") return false;
   const lunar = relativeMotion(state, "moon");
   if (state.altitude < -1e-5 || lunar.gap < -1e-5) return false;
   if (state.landed && (state.ignited || state.throttle !== 0 || lunar.gap > 1e-3 || lunar.speed > 1e-5)) return false;
@@ -56,6 +57,7 @@ function validFlight(state: FlightState, config: RocketConfig): boolean {
 function validSnapshot(s: Snapshot, config: RocketConfig): boolean {
   return !!s?.mission && !!s.controls && validFlight(s.state, config) && validFlight(s.mission.checkpoint, config)
     && !s.mission.checkpoint.landed && s.mission.checkpoint.elapsed <= s.state.elapsed
+    && (s.mission.checkpoint.gravityModel ?? "perturbed") === (s.state.gravityModel ?? "perturbed")
     && [s.controls.autopilot, s.controls.throttleDown, s.controls.throttleUp, s.controls.turnLeft, s.controls.turnRight,
       s.mission.freeFlight, s.prevAutopilot, s.paused].every(v => typeof v === "boolean")
     && FLIGHT_PHASES.includes(s.previousPhase) && FLIGHT_PHASES.includes(s.mission.phase)

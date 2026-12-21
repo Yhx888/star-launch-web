@@ -1,9 +1,10 @@
-import { MOON, MOON_SOI_RADIUS, moonPosition, totalGravityAcceleration } from "./physics";
-import type { Motion as Sample, Vector2 } from "./types";
-import { boundary, relativeMotion, traceStep } from "./world";
-import { magnitude } from "./vector";
+import { EARTH, MOON, MOON_SOI_RADIUS, dragAcceleration, moonPosition } from "./physics";
+import type { Motion as Sample, RocketStageConfig, Vector2 } from "./types";
+import { boundary, coastGravity, primaryBody, relativeMotion, sphereCrossing, traceStep, type Body } from "./world";
+import { add, magnitude } from "./vector";
 
-export type PathEnd = "closed" | "earth-impact" | "moon-impact" | "range" | "time" | "budget" | "invalid" | "inactive";
+export type PathEnd = "closed" | "lunar-closed" | "earth-impact" | "moon-impact" | "range" | "time" | "budget" | "invalid" | "inactive";
+export type Airframe = { mass: number; stage: RocketStageConfig };
 
 export interface LunarApproach {
   kind: "flyby" | "impact";
@@ -27,13 +28,22 @@ function move(p: Vector2, v: Vector2, dt: number): Vector2 {
   return { x: p.x + v.x * dt, y: p.y + v.y * dt };
 }
 
-// 远距预报用四阶积分扩大采样间隔，每个子步与实飞共用同一时刻的双天体引力。
-function step(s: Sample, h: number): Sample {
+// 四阶积分的中间速度也参与阻力计算。交界步由调用方拆分，步内不能混用两个主天体。
+function step(s: Sample, h: number, body?: Body, vehicle?: Airframe): Sample {
   const { position: p, velocity: v, elapsed: t } = s;
-  const a = totalGravityAcceleration(p, t);
-  const b = totalGravityAcceleration(move(p, v, h / 2), t + h / 2);
-  const c = totalGravityAcceleration(move(p, move(v, a, h / 2), h / 2), t + h / 2);
-  const d = totalGravityAcceleration(move(p, move(v, b, h / 2), h), t + h);
+  const acceleration = (point: Vector2, speed: Vector2, time: number) => {
+    const gravity = coastGravity(point, time, body);
+    if (!vehicle) return gravity;
+    const { mass, stage } = vehicle;
+    return add(gravity, dragAcceleration(speed, Math.max(0, magnitude(point) - EARTH.radius),
+      mass, stage.dragCoefficient, stage.referenceArea));
+  };
+  const a = acceleration(p, v, t);
+  const v2 = move(v, a, h / 2);
+  const b = acceleration(move(p, v, h / 2), v2, t + h / 2);
+  const v3 = move(v, b, h / 2);
+  const c = acceleration(move(p, v2, h / 2), v3, t + h / 2);
+  const d = acceleration(move(p, v3, h), move(v, c, h), t + h);
   return {
     position: {
       x: p.x + h * (v.x + h * (a.x + b.x + c.x) / 6),
@@ -43,7 +53,7 @@ function step(s: Sample, h: number): Sample {
       x: v.x + h * (a.x + 2 * b.x + 2 * c.x + d.x) / 6,
       y: v.y + h * (a.y + 2 * b.y + 2 * c.y + d.y) / 6
     },
-    elapsed: t + h
+    elapsed: t + h, gravityModel: s.gravityModel
   };
 }
 
@@ -52,7 +62,7 @@ function lunarDistance(s: Sample, moon = moonPosition(s.elapsed)): number {
 }
 
 export function predictTransfer(
-  start: Sample, horizon: number, limit: number, maxSteps = 2400
+  start: Sample, horizon: number, limit: number, maxSteps = 2400, vehicle?: Airframe
 ): Trajectory {
   if (!Number.isFinite(horizon) || horizon <= 0 || !(limit > 0)
       || !Number.isFinite(start.position.x + start.position.y + start.velocity.x + start.velocity.y + start.elapsed)) {
@@ -60,14 +70,22 @@ export function predictTransfer(
   }
   let current = start;
   const samples = [start];
-  const end = start.elapsed + Math.min(horizon, 36_000);
+  const end = start.elapsed + horizon;
   let approach: LunarApproach | undefined;
   for (let i = 0; i < maxSteps && current.elapsed < end; i++) {
     const speed = magnitude(current.velocity);
-    const dt = Math.min(end - current.elapsed, 24, 0.014 * magnitude(current.position) / Math.max(speed, 1),
+    const radius = magnitude(current.position);
+    const altitude = radius - EARTH.radius;
+    const body = start.gravityModel === "patched" ? primaryBody(current) : undefined;
+    let dt = Math.min(end - current.elapsed, 24, 0.014 * radius / Math.max(speed, 1),
       0.024 * lunarDistance(current) / (speed + Math.abs(MOON.angularSpeed) * MOON.orbitRadius));
-    const at = (offset: number) => step(current, offset);
-    const result = traceStep(current, at(dt), at, true);
+    const air = altitude < EARTH.atmosphereHeight + (speed + 150) * dt ? vehicle : undefined;
+    // 低空限制一步穿过的大气厚度，避免一次越过大部分稠密大气。
+    if (air) dt = Math.min(dt, Math.max(800, altitude / 6) / Math.max(speed, 1), 0.5 + altitude / 25_000);
+    const at = (offset: number) => step(current, offset, body, air);
+    const full = at(dt);
+    const edge = body && sphereCrossing(current, full, at, body);
+    const result = traceStep(current, edge ?? full, at, true);
     const beyond = magnitude(result.sample.position) >= limit;
     const next = beyond ? boundary(dt, at, p => magnitude(p.position) >= limit) : result.sample;
     if (!Number.isFinite(next.position.x + next.position.y + next.velocity.x + next.velocity.y + next.elapsed)

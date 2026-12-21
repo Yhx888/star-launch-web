@@ -6,6 +6,7 @@ import { flightGuidance } from "../src/ui/guidance";
 import { createInitialFlightState } from "../src/simulation/flight";
 import { MOON, moonPosition, moonVelocity } from "../src/simulation/physics";
 import rocketConfig from "../src/data/rocket.json";
+import { lunarDeparture } from "./flight-cases";
 
 describe("界面数据", () => {
   test("近地点在地表以下和逃逸时的远地点明确标注", () => {
@@ -119,6 +120,18 @@ describe("界面数据", () => {
     expect(second.title).toContain("点燃二级");
     expect(third.title).toContain("点燃三级");
     expect(third.detail).toContain("Space");
+  });
+
+  test("离月返地、环月和再入分别按轨迹结果指引，不误报进近或逃逸", () => {
+    const base = createInitialFlightState(rocketConfig);
+    const leaving = { ...base, ...lunarDeparture, altitude: 15_683_100 };
+    const manual = (state: typeof base, end: "earth-impact" | "lunar-closed") =>
+      flightGuidance(state, "FREE_FLIGHT", false, undefined, undefined, end);
+    expect(manual(leaving, "earth-impact").title).toContain("离月");
+    expect(manual(leaving, "earth-impact").detail).toContain("地表");
+    const lunar = { ...leaving, orbit: { ...leaving.orbit, apoapsis: Infinity } };
+    expect(manual(lunar, "lunar-closed").title).toContain("环绕月球");
+    expect(manual(base, "earth-impact").detail).toContain("地表");
   });
 
   test("自动驾驶告诉玩家下一次分离的高度，近月时显示相对月面的距离与速度", () => {

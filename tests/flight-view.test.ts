@@ -5,9 +5,9 @@ import { applyKeyAction, nudgeFlightForKey } from "../src/game/controls";
 import { FlightPredictions } from "../src/game/prediction";
 import type { FlightState } from "../src/simulation/types";
 import { FixedStepSimulator } from "../src/game/simulator";
-import { FlightScene, OrbitLine, rocketVisualCenterY } from "../src/render/scene";
+import { FlightScene, MAP_SCALE, OrbitLine, rocketVisualCenterY } from "../src/render/scene";
 import { mapOrbit, orbitalElements } from "../src/simulation/orbit";
-import { returning, escaping, lunarImpact } from "./flight-cases";
+import { returning, escaping, lunarImpact, lunarDeparture } from "./flight-cases";
 import { approachLabel, trajectoryLabel } from "../src/ui/format";
 import { EARTH, MOON, moonPosition, moonVelocity } from "../src/simulation/physics";
 
@@ -40,10 +40,10 @@ function render(view: FlightScene, state: FlightState, time: number) {
   view.update(forecasts.read(state, view.burnPreview), time);
 }
 
-function launch() {
+function launch(model?: FlightState["gravityModel"]) {
   vi.stubGlobal("devicePixelRatio", 1);
   const view = new FlightScene({} as HTMLCanvasElement, config);
-  const sim = new FixedStepSimulator(config);
+  const sim = new FixedStepSimulator(config, model);
   sim.activateStage();
   const to = (height: number) => {
     for (let i = 0; i < 4000 && sim.state.altitude < height && !sim.state.crashed; i++) sim.update(1 / 60);
@@ -122,8 +122,8 @@ test.each(["ArrowRight", "ArrowLeft"])("实飞按住 %s 再反向修正，两种
   view.dispose();
 });
 
-test("全手动方向键和两次分级入轨，收油后两种视角闭合并能恢复到关机检查点", () => {
-  const { sim, view, to, hold } = launch();
+test.each(["patched", "perturbed"] as const)("%s 全手动方向键和两次分级入轨，收油后两种视角闭合并能恢复到关机检查点", model => {
+  const { sim, view, to, hold } = launch(model);
   to(2_000);
   hold("ArrowRight", 50);
   to(18_000);
@@ -297,6 +297,49 @@ test("大幅左转后滑过远地点，文字避开箭身，下降时箭尾不�
   view.dispose();
 });
 
+test.each([false, true])("离月返地的全弧与推力线逐点对应惯性系，不能在空中绕圈中断，地图 %s", map => {
+  const { sim, view } = launch("patched");
+  sim.enterFreeFlight();
+  const state = { ...sim.state, ...lunarDeparture, altitude: 15_683_100, angle: Math.PI, ignited: true, throttle: 1 };
+  if (map) view.toggleMapMode();
+  view.toggleBurnPreview();
+  const frame = forecasts.read(state, true);
+  expect(frame.primary!.end).toBe("earth-impact");
+  expect(frame.burn!.end).toBe("earth-impact");
+  view.update(frame, 0);
+  const lines = paths();
+  expect(lines).toHaveLength(3);
+  for (const [i, raw] of [frame.primary!.behind, frame.primary!.points, frame.burn!.points].entries()) {
+    const line = lines[i]!;
+    const end = line.at(-1)!;
+    expect.soft(Math.hypot(end.x, end.y) / MAP_SCALE, `第 ${i} 条线终点半径（米）`).toBeCloseTo(EARTH.radius, -1);
+    expect.soft(line.length).toBe(raw.length);
+    let error = 0;
+    for (const [j, p] of line.entries()) {
+      error = Math.max(error, Math.hypot(p.x - raw[j]!.x * MAP_SCALE, p.y - raw[j]!.y * MAP_SCALE));
+    }
+    expect.soft(error * 360 / camera.top).toBeLessThan(0.01);
+  }
+  view.dispose();
+});
+
+test("验收不能把顶点连续但偏离真实返地弧线的预报判成正常", () => {
+  const { sim, view, to } = launch();
+  to(16_000);
+  view.toggleBurnPreview();
+  const frame = forecasts.read(sim.state, true);
+  view.update(frame, 0);
+  const lines = world.children.filter((o): o is OrbitLine => o instanceof OrbitLine && o.visible);
+  for (const [i, path] of [frame.primary!.behind, frame.primary!.points, frame.burn!.points].entries()) {
+    const shifted = path.map((p, j) => ({ x: p.x + (j === 5 ? 1000 : 0), y: p.y }));
+    lines[i]!.project(shifted);
+    expect.soft(view.inspectFrame(sim.state).missing).toBe(true);
+    lines[i]!.project(path);
+    expect(view.inspectFrame(sim.state).missing).toBe(false);
+  }
+  view.dispose();
+});
+
 test("三级满推力掠月穿出进近窗口，每帧两条预测线都保持平滑，火箭居中", { timeout: 30_000 }, () => {
   const { sim, view } = launch();
   sim.enterFreeFlight();
@@ -382,8 +425,9 @@ test("入轨变焦和开启推力预估不能让轨迹锚点滑向喷口", () =>
   view.dispose();
 });
 
-test.each([false, true])("发射至着陆每一帧检查火箭中心、箭长、地图取景与轨迹连续性，推力预估 %s", { timeout: 120_000 }, (preview) => {
-  const { view, sim } = launch();
+test.each([["patched", false], ["patched", true], ["perturbed", false], ["perturbed", true]] as const)(
+  "%s 发射至着陆每一帧检查火箭中心、箭长、地图取景与轨迹连续性，推力预估 %s", { timeout: 120_000 }, (model, preview) => {
+  const { view, sim } = launch(model);
   const map = new FlightScene({} as HTMLCanvasElement, config);
   map.toggleMapMode();
   if (preview) {

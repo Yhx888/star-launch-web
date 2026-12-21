@@ -57,7 +57,7 @@ export function createHud() {
       if (button.disabled !== state.landed) button.disabled = state.landed;
     }
     pressed(byId("autopilot-button"), autopilot);
-    const guidance = flightGuidance(state, phase, autopilot, pilotPhase, wait);
+    const guidance = flightGuidance(state, phase, autopilot, pilotPhase, wait, forecast?.end);
     write(byId("guide-title"), guidance.title);
     write(byId("guide-detail"), guidance.detail);
     hide(byId("map-legend"), !forecast);

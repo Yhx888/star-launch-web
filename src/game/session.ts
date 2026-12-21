@@ -93,7 +93,7 @@ export class FlightSession {
 
 export function replayFlight(config: RocketConfig, input: unknown): FixedStepSimulator {
   const tape = readRecording(input, config);
-  const run = new FlightSession(new FixedStepSimulator(config));
+  const run = new FlightSession(new FixedStepSimulator(config, tape.initial.state.gravityModel));
   run.sim.restore(tape.initial);
   for (const action of tape.actions) {
     if ("code" in action) run.input(action.code, action.pressed);

@@ -3,6 +3,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { Vector2 } from "../simulation/types";
+import { MAP_SCALE } from "./framing";
 import { projectScenePoint } from "./projection";
 
 function sampleIndex(index: number, count: number, length: number): number {
@@ -104,8 +105,9 @@ export class OrbitLine extends Line2 {
   }
 
   /** 逐帧验收读取提交给显卡的两端，离屏点检查连通性，屏内点另算量化误差。 */
-  inspectPath(camera: THREE.OrthographicCamera): number {
+  inspectPath(camera: THREE.OrthographicCamera, inertial?: readonly Vector2[]): number {
     const count = this.projected.length;
+    if (inertial && count !== Math.min(inertial.length, PATH_CAPACITY)) return Infinity;
     if (this.visible !== (count > 1) || this.geometry.instanceCount !== Math.max(0, count - 1)) return Infinity;
     if (count < 2) return 0;
     const start = this.geometry.getAttribute("instanceStart");
@@ -113,6 +115,11 @@ export class OrbitLine extends Line2 {
     let worst = 0;
     for (let i = 0; i < count; i++) {
       const p = this.projected[i]!;
+      // 与原始预报独立核对，投影本身出错时缓冲区仍可能完全连续。
+      if (inertial) {
+        const raw = inertial[sampleIndex(i, count, inertial.length)]!;
+        if (p.x !== raw.x * MAP_SCALE || p.y !== raw.y * MAP_SCALE) return Infinity;
+      }
       const dx = p.x - this.position.x, dy = p.y - this.position.y;
       const x = Math.fround(dx), y = Math.fround(dy);
       if (!Number.isFinite(x + y)

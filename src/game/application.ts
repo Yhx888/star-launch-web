@@ -17,7 +17,7 @@ export class FlightGame {
   private burn = false;
 
   constructor(config: RocketConfig, readonly orbitUnlocked: boolean) {
-    this.session = new FlightSession(new FixedStepSimulator(config));
+    this.session = new FlightSession(new FixedStepSimulator(config, "patched"));
   }
 
   get screen() { return this.activeScreen; }
@@ -110,7 +110,11 @@ export class FlightGame {
         session.input(code);
         return;
       default:
-        if (isFlightKey(code) && code.startsWith("Arrow")) session.input(code);
+        if (isFlightKey(code) && code.startsWith("Arrow")) {
+          const wasAutomatic = sim.controls.autopilot;
+          session.input(code);
+          if (wasAutomatic && !sim.controls.autopilot) return "manual";
+        }
     }
   }
 

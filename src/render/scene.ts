@@ -76,8 +76,8 @@ export class FlightScene {
   private lastStage = 0;
   private viewHeight = 18;
   private cameraCenter = new THREE.Vector2(0, launchCameraCenterY());
-  private renderedState?: FlightState;
-  forecast?: Trajectory;
+  private renderedFrame?: SceneFrame;
+  get forecast() { return this.renderedFrame?.primary; }
   private extension?: { tip: THREE.Vector3; direction: number };
   private lastRenderTime = 0;
   private readonly displayedPrediction: THREE.Vector3[] = [];
@@ -292,7 +292,8 @@ export class FlightScene {
     return flame;
   }
 
-  update({ state, primary, burn }: SceneFrame, elapsed: number, preview = false): void {
+  update(input: SceneFrame, elapsed: number, preview = false): void {
+    const { state, primary, burn } = input;
     const anchor = projectScenePoint(state.position, state.elapsed, true);
     const { x, y } = anchor;
     const moonVisual = projectScenePoint(moonPosition(state.elapsed), state.elapsed, true);
@@ -334,12 +335,11 @@ export class FlightScene {
       this.prediction.visible = this.incoming.visible = this.encounter.visible = this.burnLine.visible = false;
       this.apsides = { ap: undefined, pe: undefined };
       this.displayedPrediction.length = 0;
-      this.forecast = this.extension = undefined;
-    } else if (state !== this.renderedState || this.forecast !== primary || this.burnLine.visible !== !!burn) {
-      this.forecast = primary;
-      const frame = trajectoryFrame(state);
+      this.extension = undefined;
+    } else if (state !== this.renderedFrame?.state || this.forecast !== primary || this.renderedFrame.burn !== burn) {
+      const frame = trajectoryFrame(state, primary);
       const arrival = primary.approach && frame.epoch(primary.approach.sample.elapsed);
-      const forward = frame.forward(primary);
+      const forward = frame.forward;
       const behind = frame.backward(primary.behind);
       this.apsides = mapApsides(forward.concat(behind), state.orbit);
       this.prediction.material.color.setHex(this.mapMode ? 0xabbccd : 0x91f6ed);
@@ -354,7 +354,8 @@ export class FlightScene {
         this.extension = { tip, direction: Math.atan2(previous.y - tip.y, tip.x - previous.x) };
       }
       this.displayedPrediction.push(...this.incoming.project(behind));
-      this.displayedPrediction.push(...this.burnLine.project(burn ? frame.forward(burn) : []));
+      const powered = burn && frame.follow ? trajectoryFrame(state, burn, frame.follow).forward : burn?.points;
+      this.displayedPrediction.push(...this.burnLine.project(powered ?? []));
 
       this.encounter.visible = arrival !== undefined && arrival - state.elapsed > 1;
       if (arrival !== undefined) {
@@ -364,10 +365,10 @@ export class FlightScene {
         this.encounter.scale.setScalar(radius);
       }
     }
-    const previous = this.renderedState;
+    const previous = this.renderedFrame?.state;
     const delta = THREE.MathUtils.clamp(elapsed - this.lastRenderTime, 0, 0.1);
     this.lastRenderTime = elapsed;
-    this.renderedState = state;
+    this.renderedFrame = input;
 
     const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
     const aspect = width / Math.max(1, height);
@@ -409,14 +410,14 @@ export class FlightScene {
 
   toggleMapMode(): void {
     this.mapMode = !this.mapMode;
-    this.renderedState = undefined;
+    this.renderedFrame = undefined;
     this.lastTrailSample = -1;
     this.trailGeometry.reset();
   }
 
   toggleBurnPreview(): void {
     this.burnPreview = !this.burnPreview;
-    this.renderedState = undefined;
+    this.renderedFrame = undefined;
   }
 
   private labelVisible(x: number, y: number): boolean {
@@ -448,7 +449,7 @@ export class FlightScene {
 
   mapMarker(key: "ap" | "pe"): (Vector2 & { labelOffset: number }) | undefined {
     const point = this.apsides[key];
-    const state = this.renderedState;
+    const state = this.renderedFrame?.state;
     if (!point || !state) return;
     const canvas = this.renderer.domElement;
     const scale = canvas.clientHeight / this.viewHeight;
@@ -473,8 +474,8 @@ export class FlightScene {
     this.lastTrailSample = -1;
     this.trailGeometry.reset();
     this.displayedPrediction.length = 0;
-    this.renderedState = undefined;
-    this.forecast = this.extension = undefined;
+    this.renderedFrame = undefined;
+    this.extension = undefined;
     this.lastStage = 0;
     this.stageMeshes.forEach((stage) => { stage.visible = true; });
     this.mapArrow.visible = false;
@@ -510,13 +511,18 @@ export class FlightScene {
       lengthError = Math.abs(Math.hypot((nose.x - nozzle.x) * width, (nose.y - nozzle.y) * height) / 2 - 112);
     }
     const active = state.altitude > 0 && !state.landed && !state.crashed;
-    const error = active ? Math.max(this.prediction.inspectPath(this.camera), this.incoming.inspectPath(this.camera),
-      this.burnLine.inspectPath(this.camera)) : 0;
+    const inertial = (path?: Trajectory) => path?.end === "earth-impact" || path?.end === "closed" || path?.end === "range";
+    const primary = this.forecast, burn = this.renderedFrame?.burn;
+    const error = active ? Math.max(
+      this.prediction.inspectPath(this.camera, inertial(primary) ? primary?.points : undefined),
+      this.incoming.inspectPath(this.camera, inertial(primary) ? primary?.behind : undefined),
+      this.burnLine.inspectPath(this.camera, inertial(burn) ? burn?.points : undefined)
+    ) : 0;
     const { render, memory } = this.renderer.info;
     return {
       frame: render.frame, geometries: memory.geometries,
       loss: this.renderer.getContext().isContextLost() || render.triangles === 0,
-      stale: state !== this.renderedState,
+      stale: state !== this.renderedFrame?.state,
       missing: active && (!this.prediction.visible || !Number.isFinite(error)),
       pathError: Number.isFinite(error) ? error * height / this.viewHeight : 0,
       centerError, lengthError, mapExtent

@@ -50,6 +50,7 @@ export function trajectoryLabel(end: PathEnd, apoapsis: number): string {
     case "earth-impact": return "落回地表";
     case "moon-impact": return "抵达月面";
     case "closed": return "环绕地球";
+    case "lunar-closed": return "环绕月球";
     case "range": return apoapsis === Infinity ? "逃逸 · 向外延伸" : "超出范围 · 继续延伸";
     case "time": return "预报时限 · 继续延伸";
     case "budget": return "步数上限 · 继续延伸";

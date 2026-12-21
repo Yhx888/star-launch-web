@@ -12,11 +12,12 @@ export function massForStage(config: RocketConfig, stageIndex: number): number {
   return config.payloadMass + config.stages.slice(stageIndex).reduce((sum, stage) => sum + stage.wetMass, 0);
 }
 
-export function createInitialFlightState(config: RocketConfig): FlightState {
+export function createInitialFlightState(config: RocketConfig, gravityModel: FlightState["gravityModel"] = "perturbed"): FlightState {
   const position = { x: 0, y: EARTH.radius };
   const velocity = { x: 0, y: 0 };
   const mass = massForStage(config, 0);
   return {
+    gravityModel,
     position,
     velocity,
     angle: Math.PI / 2,
@@ -80,6 +81,10 @@ export function predictFlightPath(state: FlightState, config: RocketConfig, hori
   return forecastFlight(state, config, horizon, dt, burnPreviewSeconds(state.altitude, 60)).points;
 }
 
+export function coastOrbit(state: FlightState, config: RocketConfig) {
+  return mapOrbit(state, { mass: state.mass, stage: config.stages[state.currentStage]! });
+}
+
 export function forecastFlight(
   state: FlightState, config: RocketConfig, horizon: number, dt: number, burnSeconds = burnPreviewSeconds(state.altitude)
 ): Trajectory {
@@ -105,7 +110,7 @@ export function forecastFlight(
     samples.push(current);
   }
   if (duration >= horizon) return trajectory(samples, "time");
-  const coast = mapOrbit({ ...current, orbit: orbitalElements(current) });
+  const coast = coastOrbit({ ...current, orbit: orbitalElements(current) }, config);
   if (!thrusting) return coast;
   return trajectory(samples.concat(coast.samples.slice(1)), coast.end, coast.approach);
 }

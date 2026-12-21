@@ -26,7 +26,11 @@ export interface OrbitalElements {
   stable: boolean;
 }
 
+export type GravityModel = "patched" | "perturbed";
+
 export interface Motion {
+  /** 早期记录没有此字段，按地月摄动模型回放。 */
+  gravityModel?: GravityModel;
   position: Vector2;
   velocity: Vector2;
   elapsed: number;

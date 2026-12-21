@@ -5,7 +5,8 @@ export const EARTH = {
   radius: 6_371_000,
   mu: 3.986004418e14,
   surfaceDensity: 1.225,
-  scaleHeight: 8_500
+  scaleHeight: 8_500,
+  atmosphereHeight: 180_000
 } as const;
 
 // 月球采用游戏化缩距的地心圆轨道，保证高倍率自由飞行下可在分钟级实现地月转移。
@@ -41,7 +42,7 @@ export function gravityAcceleration(position: Vector2): Vector2 {
 }
 
 // 缩距地月系统保留原有约 6000 km 的进近窗口，让自动驾驶有足够制动距离。
-// 它只用于制导、显示和独立的圆锥曲线对照，不切断实际引力。
+// 分段模型在此处切换主天体，旧摄动模型仍同时计算两项引力。
 export const MOON_SOI_RADIUS = 0.3 * MOON.orbitRadius;
 
 /** 仅用于近月显示坐标过渡。 */
@@ -77,7 +78,7 @@ export function distanceToMoonSurface(position: Vector2, time: number): number {
 
 // 指数大气：海平面密度 1.225 kg/m³、标高 8 500 m，180 km 以上视为真空
 export function atmosphericDensity(altitude: number): number {
-  if (altitude >= 180_000 || altitude < 0) return 0;
+  if (altitude >= EARTH.atmosphereHeight || altitude < 0) return 0;
   return EARTH.surfaceDensity * Math.exp(-altitude / EARTH.scaleHeight);
 }
 

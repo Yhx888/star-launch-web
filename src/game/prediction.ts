@@ -1,8 +1,7 @@
 import type { FlightState, RocketConfig } from "../simulation/types";
 import { dot, magnitude } from "../simulation/vector";
 import { EARTH } from "../simulation/physics";
-import { forecastFlight } from "../simulation/flight";
-import { mapOrbit } from "../simulation/orbit";
+import { coastOrbit, forecastFlight } from "../simulation/flight";
 
 function smoothstep(value: number, min: number, max: number) {
   const t = Math.min(1, Math.max(0, (value - min) / (max - min)));
@@ -36,7 +35,7 @@ export function predictionTiming(
 
 export interface SceneFrame {
   readonly state: FlightState;
-  readonly primary?: ReturnType<typeof mapOrbit>;
+  readonly primary?: ReturnType<typeof coastOrbit>;
   readonly burn?: ReturnType<typeof forecastFlight>;
 }
 
@@ -50,7 +49,7 @@ export class FlightPredictions {
   read(state: FlightState, preview: boolean): SceneFrame {
     if (this.base?.state !== state) {
       const active = !state.landed && !state.crashed && state.altitude > 0;
-      this.base = { state, primary: active ? mapOrbit(state) : undefined };
+      this.base = { state, primary: active ? coastOrbit(state, this.config) : undefined };
       this.powered = undefined;
     }
     if (!preview || !this.base.primary || !state.ignited || state.throttle <= 0) return this.base;
