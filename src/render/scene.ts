@@ -391,6 +391,7 @@ export class FlightScene {
   private readonly moonDisc = new THREE.Mesh(
     new THREE.CircleGeometry(MOON.radius * MAP_SCALE, 4096), new THREE.MeshBasicMaterial({ color: 0xc9c3b7 })
   );
+  private disposed = false;
   private lastStage = 0;
   private viewHeight = 18;
   private cameraCenter = new THREE.Vector2(0, launchCameraCenterY());
@@ -847,14 +848,47 @@ export class FlightScene {
     this.camera.updateProjectionMatrix();
   }
 
+  /** 仅在本机逐帧验收时读取渲染结果，正常绘制不扫描轨迹。 */
+  inspectFrame(state: FlightState) {
+    const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
+    let centerError = 0, lengthError = 0, mapExtent = 0;
+    if (this.mapMode) {
+      for (const point of this.displayedPrediction) {
+        mapExtent = Math.max(mapExtent, Math.abs(point.x - this.camera.position.x) / this.camera.right,
+          Math.abs(point.y - this.camera.position.y) / this.camera.top);
+      }
+    } else {
+      const project = (y: number) => this.rocket.localToWorld(new THREE.Vector3(0, y, 0)).project(this.camera);
+      const center = project(rocketVisualCenterY(state.currentStage));
+      const nose = project(2 * rocketVisualCenterY(0));
+      const nozzle = project(stageBottomY(state.currentStage));
+      centerError = Math.hypot(center.x * width, center.y * height) / 2;
+      lengthError = Math.abs(Math.hypot((nose.x - nozzle.x) * width, (nose.y - nozzle.y) * height) / 2 - 112);
+    }
+    const { render, memory } = this.renderer.info;
+    return {
+      frame: render.frame, geometries: memory.geometries,
+      loss: this.renderer.getContext().isContextLost() || render.triangles === 0,
+      stale: state !== this.renderedState,
+      missing: state.altitude > 0 && !state.landed && (!this.prediction.visible || !this.prediction.geometry.instanceCount),
+      centerError, lengthError, mapExtent
+    };
+  }
+
   dispose(): void {
-    this.scene.traverse((object) => {
+    if (this.disposed) return;
+    this.disposed = true;
+    const resources = new Set<{ dispose(): void }>();
+    this.scene.traverse(object => {
+      if (object instanceof THREE.DirectionalLight) resources.add(object.shadow);
       if (object instanceof THREE.Mesh || object instanceof THREE.Points || object instanceof THREE.Line) {
-        object.geometry.dispose();
+        resources.add(object.geometry);
         const materials = Array.isArray(object.material) ? object.material : [object.material];
-        materials.forEach((material) => material.dispose());
+        for (const material of materials) resources.add(material);
       }
     });
+    for (const resource of resources) resource.dispose();
+    this.scene.clear();
     this.renderer.dispose();
   }
 }

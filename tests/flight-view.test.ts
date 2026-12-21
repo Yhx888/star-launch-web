@@ -18,11 +18,14 @@ vi.mock("three", async importOriginal => ({
   ...await importOriginal<typeof import("three")>(),
   WebGLRenderer: class {
     shadowMap = {};
+    info = { render: { frame: 0, triangles: 1 }, memory: { geometries: 0 } };
+    getContext() { return { isContextLost: () => false }; }
     domElement = { clientWidth: 1280, clientHeight: 720, style: { setProperty() {} } };
     setClearColor() {}
     setSize() {}
     setPixelRatio() {}
     render(scene: THREE.Scene, view: THREE.OrthographicCamera) {
+      this.info.render.frame++;
       world = scene;
       camera = view;
       scene.updateMatrixWorld();
@@ -484,5 +487,43 @@ test("切换地图和火箭视角不改变预报事件，掠月、撞月与远�
   }
   expect(trajectoryLabel("time", 12)).toContain("时限");
   expect(trajectoryLabel("budget", 12)).toContain("步数");
+  view.dispose();
+});
+
+test("反复销毁场景时，共用材质、几何和方向光阴影只释放一次", () => {
+  const { view, sim } = launch();
+  render(view, sim.state, 0);
+  const resources = new Set<{ dispose(): void }>();
+  world.traverse(object => {
+    if (object instanceof THREE.DirectionalLight) resources.add(object.shadow);
+    if (object instanceof THREE.Mesh || object instanceof THREE.Points || object instanceof THREE.Line) {
+      resources.add(object.geometry);
+      for (const m of [object.material].flat()) resources.add(m);
+    }
+  });
+  expect(resources.size).toBeGreaterThan(10);
+  const checks = [...resources].map(r => vi.spyOn(r, "dispose"));
+  view.dispose();
+  view.dispose();
+  for (const check of checks) expect(check).toHaveBeenCalledTimes(1);
+});
+
+test("验收接口读出真实绘制帧并能识别过时的状态、箭体长度和地图边界", () => {
+  const { view, sim, to } = launch();
+  to(5000);
+  render(view, sim.state, 10);
+  const first = view.inspectFrame(sim.state);
+  expect(first.frame).toBe(1);
+  expect(first.stale).toBe(false);
+  expect(first.missing).toBe(false);
+  expect(first.centerError).toBeLessThan(0.01);
+  expect(first.lengthError).toBeLessThan(0.01);
+  sim.update(1 / 60);
+  expect(view.inspectFrame(sim.state).stale).toBe(true);
+  view.toggleMapMode();
+  render(view, sim.state, 11);
+  const map = view.inspectFrame(sim.state);
+  expect(map.mapExtent).toBeGreaterThan(0);
+  expect(map.mapExtent).toBeLessThan(1);
   view.dispose();
 });

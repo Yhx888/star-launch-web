@@ -50,3 +50,13 @@ test("页面装配不读取速度矢量或计算轨迹，HUD 不持有可发指�
   const hud = readFileSync(join(__dirname, "../src/ui/hud.ts"), "utf8");
   expect(hud).not.toMatch(/FixedStepSimulator|session\.(input|advance)\(/);
 });
+
+test("入口只装配应用，浏览器宿主拥有监听、挂起与释放，键盘不再模拟按钮点击", () => {
+  const main = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
+  expect(main.match(/\.click\(|requestAnimationFrame\(|addEventListener\(/g)).toBeNull();
+  const host = readFileSync(join(__dirname, "../src/platform/browser.ts"), "utf8");
+  expect(host.match(/\.click\(/g)).toBeNull();
+  for (const event of ["pagehide", "pageshow", "visibilitychange", "webglcontextlost", "webglcontextrestored"]) {
+    expect(host).toContain(event);
+  }
+});
