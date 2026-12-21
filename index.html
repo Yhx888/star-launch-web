@@ -103,9 +103,9 @@
         </div>
       </section>
 
-      <section id="pause-menu" class="pause-menu" role="dialog" aria-modal="true" hidden>
+      <section id="pause-menu" class="pause-menu" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
         <p>飞行已暂停</p>
-        <h2>飞行控制</h2>
+        <h2 id="pause-title">飞行控制</h2>
         <div>
           <button id="resume-button"><i data-lucide="play"></i><span>继续</span></button>
           <button id="recover-button"><i data-lucide="rotate-ccw"></i><span>检查点</span></button>
@@ -113,8 +113,8 @@
         </div>
       </section>
 
-      <section id="help-menu" class="help-menu" role="dialog" aria-modal="true" hidden>
-        <p>飞行手册</p>
+      <section id="help-menu" class="help-menu" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+        <p id="help-title">飞行手册</p>
         <h2>按 Space 发射，或按 A 自动登月</h2>
         <div class="control-guide">
           <div><kbd>Space</kbd><strong>点火与分级</strong><span>35 km 和 105 km 时各按两次，先分离，再点火。</span></div>

@@ -20,6 +20,9 @@ const notices: Record<Exclude<GameEvent, "ignited" | "restarted">, [string, numb
 export function createShell(unlocked: boolean) {
   const notice = byId("notice");
   const gate = byId("launch-gate");
+  const menus = { title: gate, pause: byId("pause-menu"), help: byId("help-menu") };
+  let previousScreen: Screen | undefined;
+  let returnFocus: HTMLElement | null = null;
   const map = byId("map-button");
   const pause = byId("pause-button");
   byId("orbit-button").hidden = !unlocked;
@@ -28,25 +31,40 @@ export function createShell(unlocked: boolean) {
   function dismiss(): void {
     window.clearTimeout(timer);
     notice.style.opacity = "0";
+    notice.setAttribute("aria-hidden", "true");
   }
 
   function notify(text: string, duration = 2400): void {
     window.clearTimeout(timer);
+    notice.setAttribute("aria-hidden", "false");
     notice.textContent = text;
     notice.style.opacity = "1";
     timer = window.setTimeout(dismiss, duration);
   }
 
   function report(event: GameEvent, stageName: string): void {
-    if (event === "restarted") dismiss();
-    else if (event === "ignited") notify(stageName + "点火");
+    if (event === "restarted") {
+      dismiss();
+      notice.textContent = "";
+    } else if (event === "ignited") notify(stageName + "点火");
     else notify(...notices[event]);
   }
 
   function update(screen: Screen, mapMode: boolean, controls: ControlInput): void {
-    gate.classList.toggle("hidden", screen !== "title");
-    byId("pause-menu").hidden = screen !== "pause";
-    byId("help-menu").hidden = screen !== "help";
+    if (previousScreen !== screen) {
+      if (previousScreen === "flight") returnFocus = document.activeElement as HTMLElement | null;
+      gate.classList.toggle("hidden", screen !== "title");
+      menus.pause.hidden = screen !== "pause";
+      menus.help.hidden = screen !== "help";
+      // aria-modal 本身不会阻止 Tab 进入弹窗下方的驾驶按钮。
+      for (const child of byId("game-shell").children) {
+        (child as HTMLElement).inert = screen !== "flight" && child !== menus[screen];
+      }
+      if (screen === "help") byId("close-help-button").focus();
+      if (screen === "pause") byId("resume-button").focus();
+      if (screen === "flight") returnFocus?.focus();
+      previousScreen = screen;
+    }
     pause.title = screen === "pause" ? "继续" : "暂停";
     pause.setAttribute("aria-label", pause.title);
     map.hidden = screen === "title";
