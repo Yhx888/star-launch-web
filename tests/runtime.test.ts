@@ -4,6 +4,8 @@ import { advanceMotion } from "../src/simulation/dynamics";
 import { EARTH, totalGravityAcceleration } from "../src/simulation/physics";
 import { createInitialFlightState, stepFlight } from "../src/simulation/flight";
 import { FixedStepSimulator } from "../src/game/simulator";
+import { FixedStepClock } from "../src/game/clock";
+import { controlResponse, createControlState } from "../src/game/controls";
 
 test("不构造轨道或任务也能推进动力学，真空关机时速度变化等于两端引力的均值乘步长", () => {
   const initial = {
@@ -48,4 +50,36 @@ test("重构前的全程分级、入轨、奔月和落月时序可复现", () =>
     [12480, "2/DESCENT"], [17453, "2/LANDED"]
   ]);
   expect(sim.state.elapsed).toBeCloseTo(9402.23233, 4);
+});
+
+test("时钟独立处理跨帧余量、倍率、超长帧和步内中止", () => {
+  const clock = new FixedStepClock();
+  const steps: number[] = [];
+  const tick = (dt: number) => { steps.push(dt); return true; };
+  clock.advance(1 / 240, 1, tick);
+  expect(steps).toHaveLength(0);
+  clock.advance(1 / 240, 1, tick);
+  expect(steps).toHaveLength(1);
+  clock.advance(10, 3, tick);
+  expect(steps).toHaveLength(37);
+  clock.advance(0.1, 64, dt => { steps.push(dt); return false; });
+  expect(steps).toHaveLength(38);
+  expect(new Set(steps)).toEqual(new Set([1 / 120]));
+  clock.pending = 0;
+  for (const dt of [Number.NaN, 0, -1]) clock.advance(dt, 3, tick);
+  expect(clock.pending).toBe(0);
+});
+
+test("手动和自动执行器独立于任务积分，操纵响应不改写物理输入", () => {
+  const state = { ...createInitialFlightState(config), throttle: 1 };
+  const keys = { ...createControlState(), throttleDown: true, turnRight: true };
+  const manual = controlResponse(state, keys, 0.1, false);
+  const orbit = controlResponse(state, keys, 0.1, true);
+  expect(manual.angularVelocity).toBeLessThan(0);
+  expect(orbit.throttle).toBeLessThan(manual.throttle);
+  const automatic = controlResponse(state, keys, 0.1, true, { targetAngle: Math.PI, throttle: 1 });
+  expect(automatic.angularVelocity).toBeGreaterThan(0);
+  expect(automatic.throttle).toBe(0.85);
+  expect(state.throttle).toBe(1);
+  expect(state.angularVelocity).toBe(0);
 });

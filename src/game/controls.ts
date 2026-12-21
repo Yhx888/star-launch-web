@@ -1,4 +1,9 @@
 import type { ControlInput, FlightState } from "../simulation/types";
+import { AUTOPILOT_THROTTLE_CAP, shortestAngleDifference, THROTTLE_RATE, type AutopilotPlan } from "./autopilot";
+
+const MANUAL_TORQUE = 0.15;
+const MANUAL_THROTTLE_RATE = 0.18;
+const AUTOPILOT_TORQUE = 4.5;
 
 export function createControlState(): ControlInput {
   return {
@@ -32,4 +37,25 @@ export function nudgeFlightForKey(state: FlightState, code: string): FlightState
 
 export function acceptsFlightKeyWhilePaused(code: string): boolean {
   return code === "Escape";
+}
+
+export function controlResponse(
+  state: FlightState, keys: ControlInput, dt: number, freeFlight: boolean,
+  plan?: Pick<AutopilotPlan, "targetAngle" | "throttle">
+): FlightState {
+  let { angularVelocity, throttle } = state;
+  if (plan) {
+    const target = shortestAngleDifference(state.angle, plan.targetAngle) * 0.8;
+    const torque = (target - angularVelocity) * 3;
+    angularVelocity += Math.max(-AUTOPILOT_TORQUE * dt, Math.min(AUTOPILOT_TORQUE * dt, torque * dt));
+    throttle += Math.max(-THROTTLE_RATE * dt, Math.min(THROTTLE_RATE * dt, plan.throttle - throttle));
+  } else {
+    const turn = Number(keys.turnLeft) - Number(keys.turnRight);
+    const axis = Number(keys.throttleUp) - Number(keys.throttleDown);
+    angularVelocity += turn * MANUAL_TORQUE * dt;
+    // 轨道级推重比高，降落时需能迅速结束制动，避免收油期间重新升空。
+    const rate = freeFlight && axis < 0 ? THROTTLE_RATE : MANUAL_THROTTLE_RATE;
+    throttle += axis * rate * dt;
+  }
+  return { ...state, angularVelocity, throttle: Math.min(plan ? AUTOPILOT_THROTTLE_CAP : 1, Math.max(0, throttle)) };
 }
