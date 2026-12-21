@@ -4,12 +4,11 @@
 
 ```powershell
 npm install
-npm test
-npm run build
+npm run verify
 npm run dev
 ```
 
-开发地址默认为 `http://127.0.0.1:5173`，生产文件输出到 `dist`。
+开发地址默认为 `http://127.0.0.1:5173`，生产文件输出到 `dist`。`npm run verify` 依次运行 `npm test`、`npm run build`、静态校验测试及生产资源检查。单独测量无界面航程和预报耗时可执行 `npm run benchmark`。
 
 ## 操作
 
@@ -23,7 +22,46 @@ npm run dev
 
 首次进入发射台会自动显示飞行手册；飞行过程中右下角持续显示当前目标，工具栏的问号按钮可随时重新打开手册。
 
-## 当前状态（2026-12-21）
+## 当前状态（2026-12-21，运行时基础设施）
+
+`refactor/game-runtime` 在 `c6ec6d5` 基础上继续重构，代码与测试到 `522e69e`。保留 Web 入口、飞行参数和美术。临时静态监听与验收页均已关闭。
+
+### 修改和排查入口
+
+- [FlightGame](src/game/application.ts) 接收菜单、工具栏和按键操作，统一决定是否推进。物理和游戏目录可通过 `npm run check:core` 单独检查，不加载浏览器或 Node 类型。
+- [宿主](src/platform/browser.ts) 把操作交给游戏，把同一帧交给场景和 HUD。页面隐藏、进入缓存、丢失 WebGL 上下文都由 [帧循环](src/platform/frameLoop.ts) 挂起。排查重复操作和恢复跳帧时先跑 [宿主测试](tests/browser-host.test.ts)。
+- [取景](src/render/framing.ts)、[空间投影](src/render/projection.ts) 和 [线段缓冲](src/render/lines.ts) 已分离。核对完整弧线用地图，核对箭体中心和固定长度用火箭视角。火箭视角允许长弧延伸至画面外。
+- [飞行记录](src/game/recording.ts) 使用版本 1。新记录携带火箭物理配置标识，旧记录仍需通过快照和指令校验。帧数和操作条数各限 120,000。飞行记录包含物理和操纵状态，镜头操作需在验收时另行执行。
+
+### 如何复现
+
+1. 在 `localhost` 或 `127.0.0.1` 上进入发射台并关闭手册。执行 `const d = window.starLaunchDebug` 和 `d.setManual(true)`，切换到逐帧模式。每次调用 `setManual` 都清空统计。
+2. 用真实按钮或按键发出指令。按 A 后执行 `d.step(18000, g => g.session.sim.state.orbit.stable)` 可停在入轨时刻。按 M 切换视角，执行 `d.step(18000)` 到着陆。手动路线的高度和持键帧数见 [方向键测试](tests/flight-view.test.ts)。
+3. `d.stats` 累计正式绘制的检查结果。核对 `missing`、`stale`、`loss`、`recovered` 是否为零，地图 `maxBounds` 应小于 1。火箭的 `maxCenter` 和 `maxLengthError` 分别按 0.1、0.05 CSS 像素检查。完成后执行 `d.setManual(false)` 恢复普通动画。
+4. 复现物理问题时在操作前执行 `d.session.record()`，结束时执行 `const tape = d.session.stop()`。用 `d.replay(JSON.parse(JSON.stringify(tape)))` 在独立模拟器中重放，和录制终点的 `d.simulator.snapshot()` 比较。
+
+### 本轮实测
+
+- `npm run verify` 通过 31 个文件的 224 项 Vitest 测试、两套类型检查、生产构建及 2 项 Node 静态检查。5 项生产资源逐项 gzip 合计 162.8 KiB。Three.js 分块 517.53 kB，Vite 仍提示超过 500 kB。最终构建与浏览器加载的 5 项资源逐一比对，内容一致。
+- 以 60 Hz 输入与 `c6ec6d5` 对照，17,454 帧完整快照一致。另从两次分级、每次自动驾驶相位转换和着陆后的恢复分别做 JSON 回放，终点快照一致。
+- [双视角回归](tests/flight-view.test.ts) 在开启和关闭推力预估时分别检查 17,454 帧。主线缺失 0 次，地图相邻帧对数缩放变化最大 0.03667，起始方向变化最大约 0.02478 弧度。串行压力测试覆盖 1,996 个有效初态、693,675 个预报点和 1,000 组随机操作，单次预报 P95 约 0.76 ms。
+- 内置浏览器在 1024×768、1280×720、1440×900 各跑手动入轨 5,085 帧和自动登月 17,454 帧，最小视口另跑全程地图手动入轨 5,085 帧。七次航程合计 **72,702 帧**，未检出主线缺失、预报错帧、地图越界、意外恢复或渲染中断。手动关机后近地点 131.9 km、远地点 191.3 km。复查了 145 张截图及各阶段 HUD，重复重发后渲染器计数稳定在 106 个几何体和 1 个纹理。
+- 在 7.33 km 处主动断开 WebGL 上下文。中断时分级、右转、地图输入均被隔离，恢复后完整快照一致，随后正常绘制。手册和暂停期间各观察 10 次动画回调，绘制计数与飞行时间都未增加。干净验收页没有项目警告或错误。
+- 长流程按 1/60 秒驱动正式游戏、HUD 和 WebGL。另用正常动画循环在 1280×720 观察火箭视角 150 帧、地图 120 帧，约 59.95 fps，帧间隔 P95 分别为 16.8 和 16.9 ms。此短测仅反映本机采样区间。实际输入产生的 269 条记录经 JSON 回放后完整快照一致。
+
+下表来自 `npm run benchmark` 的串行无界面测试。航程是输入帧间隔之和，接地速度取着陆前一帧相对月球的速度。计时不包含渲染。
+
+| 输入节奏 | 帧数 | 航程（秒） | 接地前相对月速（m/s） |
+|---|---:|---:|---:|
+| 30 Hz | 8,718 | 290.60 | 2.81 |
+| 60 Hz | 17,454 | 290.90 | 2.78 |
+| 120 Hz | 34,938 | 291.15 | 2.77 |
+| 144 Hz | 41,925 | 291.15 | 2.77 |
+| 混合 | 19,466 | 291.08 | 2.77 |
+
+[中断后恢复](screenshots/2026-12-21/infrastructure/1280-context-restored.jpg) · [火箭视角](screenshots/2026-12-21/infrastructure/1280-burn.jpg) · [同帧地图](screenshots/2026-12-21/infrastructure/1280-burn-map.jpg) · [手动分级前](screenshots/2026-12-21/infrastructure/1024-map-drive.jpg) · [近月制动](screenshots/2026-12-21/infrastructure/1024-lowMoon-map.jpg) · [月面着陆](screenshots/2026-12-21/infrastructure/1440-landed.jpg)
+
+## 历史记录（2026-12-21，物理事件和运行时）
 
 本轮按要求从 `refactor/flight-core` 的 `9b3d7b7` 新开 `refactor/game-runtime`，保留浏览器入口和玩法。代码节点为 `6fb810d`。开发和预览服务已关，生产构建通过一次性本机静态加载验证，测试页和监听均已关闭。系统扬声器已按要求静音。
 
