@@ -14,13 +14,15 @@ import { EARTH, MOON, moonPosition, moonVelocity } from "../src/simulation/physi
 // 只替换显卡入口，实际运行镜头、缓冲区更新、分级和两种视角的投影。
 let world: THREE.Scene;
 let camera: THREE.OrthographicCamera;
+const skyStyle = new Map<string, string>();
 vi.mock("three", async importOriginal => ({
   ...await importOriginal<typeof import("three")>(),
   WebGLRenderer: class {
     shadowMap = {};
     info = { render: { frame: 0, triangles: 1 }, memory: { geometries: 0 } };
     getContext() { return { isContextLost: () => false }; }
-    domElement = { clientWidth: 1280, clientHeight: 720, style: { setProperty() {} } };
+    domElement = { clientWidth: 1280, clientHeight: 720, style: { setProperty() {} },
+      parentElement: { style: { setProperty: (key: string, value: string) => skyStyle.set(key, value) } } };
     setClearColor() {}
     setSize() {}
     setPixelRatio() {}
@@ -62,6 +64,36 @@ function launch(model?: FlightState["gravityModel"]) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+test("首页单独取景突出发射港，进入驾驶后立即恢复固定箭长和中心", () => {
+  const { sim, view } = launch("patched");
+  sim.restart();
+  view.update(forecasts.read(sim.state, false), 0, true);
+  const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
+  const tip = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(0) * 2, 0)).project(camera);
+  const base = rocket.localToWorld(new THREE.Vector3()).project(camera);
+  expect((tip.y - base.y) * 360).toBeGreaterThan(160);
+  expect(tip.x).toBeGreaterThan(0.25);
+  expect(tip.y).toBeLessThan(0.85);
+  render(view, sim.state, 0);
+  expect(view.inspectFrame(sim.state).centerError).toBeLessThan(0.01);
+  expect(view.inspectFrame(sim.state).lengthError).toBeLessThan(0.01);
+  view.dispose();
+});
+
+test("海湾淡出时水线始终接近发射台，背景覆盖顶边，大气与地球同步显现", () => {
+  const { sim, view, to } = launch("patched");
+  for (const h of [25, 110, 230, 445, 850, 1420]) {
+    to(h);
+    render(view, sim.state, sim.state.elapsed);
+    const horizon = .5 * (1 - new THREE.Vector3(0, EARTH.radius * MAP_SCALE, 0).project(camera).y);
+    const waterline = .59 * Number(skyStyle.get("--coast-scale"));
+    expect.soft(Math.abs(waterline - horizon)).toBeLessThan(.02);
+    const air = world.children.find(o => o instanceof THREE.Mesh && o.geometry instanceof THREE.RingGeometry) as THREE.Mesh<THREE.RingGeometry, THREE.ShaderMaterial>;
+    expect.soft(air.material.uniforms.opacity?.value ?? -1).toBeCloseTo(1 - Number(skyStyle.get("--bay")), 2);
+  }
+  view.dispose();
+});
 
 function paths() {
   return world.children.filter((line): line is OrbitLine => line instanceof OrbitLine && line.visible)

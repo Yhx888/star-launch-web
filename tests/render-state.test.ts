@@ -183,6 +183,14 @@ test("全局地图箭头保持克制的小尺寸并随视野线性缩放", () =>
   expect(mapArrowScale(200)).toBeCloseTo(mapArrowScale(100) * 2, 5);
 });
 
+test("重进飞行时星空位置可复现，港口静态建筑合批绘制", () => {
+  const stars = generateStarPositions();
+  const site = new THREE.Group();
+  buildLaunchSite(site, []);
+  expect.soft(site.children.length).toBeLessThanOrEqual(8);
+  expect.soft(generateStarPositions().every((v, i) => v === stars[i])).toBe(true);
+});
+
 test("星空覆盖深空视野且密度足够", () => {
   const positions = generateStarPositions();
   const radii: number[] = [];

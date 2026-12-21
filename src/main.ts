@@ -1,4 +1,4 @@
-import { CircleHelp, createIcons, FastForward, Gauge, Orbit, Pause, Play, RefreshCw, Rocket, RotateCcw } from "lucide";
+import { ArrowRight, CircleHelp, createIcons, FastForward, Gauge, Orbit, Pause, Play, RefreshCw, Rocket, RotateCcw } from "lucide";
 import rocketConfig from "./data/rocket.json";
 import { FlightGame } from "./game/application";
 import { mountBrowser } from "./platform/browser";
@@ -7,7 +7,7 @@ import { FlightScene } from "./render/scene";
 import { byId } from "./ui/hud";
 import "./styles.css";
 
-createIcons({ icons: { CircleHelp, FastForward, Gauge, Orbit, Pause, Play, RefreshCw, Rocket, RotateCcw } });
+createIcons({ icons: { ArrowRight, CircleHelp, FastForward, Gauge, Orbit, Pause, Play, RefreshCw, Rocket, RotateCcw } });
 
 const canvas = byId<HTMLCanvasElement>("space-canvas");
 const { freeFlightUnlocked } = loadProgress();

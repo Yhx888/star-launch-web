@@ -9,6 +9,8 @@
   </head>
   <body>
     <main id="game-shell">
+      <div class="daylight" aria-hidden="true"></div>
+      <div class="coast" aria-hidden="true"></div>
       <canvas id="space-canvas" role="img" aria-label="航天发射三维场景"></canvas>
       <div id="ap" class="map-marker" hidden></div>
       <div id="pe" class="map-marker" hidden></div>
@@ -94,16 +96,24 @@
       </section>
 
       <section id="launch-gate" class="launch-gate">
-        <p class="eyebrow"><i data-lucide="orbit"></i> STELLAR LAUNCH</p>
+        <svg class="insignia" viewBox="0 0 150 82" aria-hidden="true" fill="none" stroke="currentColor">
+          <circle cx="75" cy="41" r="29" stroke-width="1.3"/>
+          <path d="M0 41h35m80 0h35M75 0v11m0 60v11M35 41h6m68 0h6" opacity=".6"/>
+          <ellipse cx="75" cy="41" rx="48" ry="13" transform="rotate(-27 75 41)"/>
+          <path d="m75 16 5 20 12 5-12 5-5 20-5-20-12-5 12-5Z" fill="currentColor"/>
+          <circle cx="112" cy="16" r="4" fill="#df6852" stroke="none"/>
+        </svg>
+        <p class="eyebrow">STELLAR LAUNCH</p>
         <h2>星辰发射台</h2>
-        <p>驾驶晨星一号，从地球轨道飞向月面。</p>
+        <p>驾驶晨星一号，从海岸飞向月球</p>
         <div class="launch-actions">
-          <button id="enter-button"><i data-lucide="play"></i><span>进入发射台</span></button>
+          <button id="enter-button"><span>进入发射台</span><i data-lucide="arrow-right"></i></button>
           <button id="orbit-button" class="secondary-action" hidden><i data-lucide="orbit"></i><span>返回轨道</span></button>
         </div>
       </section>
 
       <section id="pause-menu" class="pause-menu" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+        <i data-lucide="orbit"></i>
         <p>飞行已暂停</p>
         <h2 id="pause-title">飞行控制</h2>
         <div>
@@ -114,6 +124,14 @@
       </section>
 
       <section id="help-menu" class="help-menu" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+        <svg class="route" viewBox="0 0 340 72" fill="none" stroke="currentColor" aria-hidden="true">
+          <circle cx="41" cy="40" r="24" fill="#60b2ad" stroke="none"/>
+          <path d="m19 31 16 3 11-10 8 9-8 4-6 12-8 2-1-8-9-4Z" fill="#b3e0ba" stroke="none"/>
+          <circle cx="41" cy="40" r="30" opacity=".5"/><path d="M61 54C114-26 222 1 293 34" stroke-dasharray="2 5"/>
+          <path d="m146 5 20 4-19 7 3-6Z" fill="#ffca8a" stroke="none"/>
+          <circle cx="300" cy="40" r="15" fill="#f8e2c8" stroke="none"/><path d="M300 25a15 15 0 0 1 0 30q17-16 0-30" fill="#c49693" stroke="none"/>
+          <ellipse rx="25" ry="8" cx="300" cy="40" transform="rotate(-33 300 40)"/>
+        </svg>
         <p id="help-title">飞行手册</p>
         <h2>按 Space 发射，或按 A 自动登月</h2>
         <div class="control-guide">
