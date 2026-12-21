@@ -51,11 +51,11 @@ export class FlightSession {
     if (!isFlightKey(code)) return;
     if (this.recording && this.recording.actions.length <= RECORD_LIMIT) this.recording.actions.push({ code, pressed });
     if (!pressed) {
-      if (code.startsWith("Arrow")) sim.controls = applyKeyAction(sim.controls, code, false);
+      if (code.startsWith("Arrow")) sim.setControls(applyKeyAction(sim.controls, code, false));
       return;
     }
     if (code === "Escape" || code === "Blur") {
-      sim.controls = { ...createControlState(), autopilot: sim.controls.autopilot };
+      sim.setControls({ ...createControlState(), autopilot: sim.controls.autopilot });
       if (code === "Escape") sim.paused = !sim.paused;
     }
     else if (code === "Restart") sim.restart();
@@ -65,7 +65,7 @@ export class FlightSession {
     else if (code === "Space") sim.activateStage();
     else if (code === "KeyT" && sim.mission.freeFlight && !sim.controls.autopilot) sim.cycleTimeScale();
     else if (code === "KeyA" || code.startsWith("Arrow")) {
-      sim.controls = applyKeyAction(sim.controls, code, true);
+      sim.setControls(applyKeyAction(sim.controls, code, true));
       sim.state = nudgeFlightForKey(sim.state, code);
     }
   }

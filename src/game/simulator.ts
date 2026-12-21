@@ -75,8 +75,10 @@ export class FixedStepSimulator {
       this.ignite();
       return;
     }
-    this.state = separateStage(this.state, this.config);
-    this.mission.update(this.state);
+    const separated = separateStage(this.state, this.config);
+    if (separated === this.state) return;
+    this.state = separated;
+    this.mission.onSeparation(separated);
   }
 
   restart(): void {
@@ -122,9 +124,20 @@ export class FixedStepSimulator {
 
   recover(): void {
     this.state = this.mission.recover(this.state);
+    this.controls = { ...createControlState(), autopilot: this.controls.autopilot };
+    this.previousPhase = this.mission.phase;
     this.timeScale = 1;
     this.clock.pending = 0;
     this.moonAutopilot.sync(this.state);
+  }
+
+  setControls(next: ControlInput): void {
+    // 在同一帧内先接管再按 T 时，后一个指令应从 1× 开始计算。
+    if (this.controls.autopilot && !next.autopilot) {
+      this.prevAutopilot = false;
+      this.timeScale = 1;
+    }
+    this.controls = next;
   }
 
   cycleTimeScale(): number {

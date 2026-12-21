@@ -21,7 +21,12 @@ export class FlightGame {
   }
 
   get screen() { return this.activeScreen; }
-  get running() { return this.screen === "flight" && !this.session.sim.state.landed; }
+  get running() {
+    const { state, controls } = this.session.sim;
+    // 发射前的等候不应消耗转移窗口。分级后的无动力滑行仍需推进。
+    return this.screen === "flight" && !state.landed &&
+      (state.ignited || state.elapsed > 0 || state.altitude > 0 || controls.autopilot);
+  }
   get mapMode() { return this.map; }
   get burnPreview() { return this.burn; }
 

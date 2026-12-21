@@ -80,3 +80,69 @@ test("同一入口驱动全程，有且仅有一次解锁和着陆事件，着�
   expect(game.running).toBe(true);
   expect(game.session.sim.state.orbit.stable).toBe(true);
 });
+
+test("发射台等待不消耗航程或改变月球相位，点火和自动驾驶都能唤醒模拟", () => {
+  for (const key of ["Space", "KeyA"]) {
+    const game = new FlightGame(config, false);
+    game.command("EnterLaunch");
+    game.command("CloseHelp");
+    const initial = game.session.sim.snapshot();
+    expect(game.running).toBe(false);
+    for (let n = 0; n < 1000; n++) game.advance(0.1);
+    expect(game.session.sim.snapshot()).toEqual(initial);
+    game.command(key);
+    expect(game.running).toBe(true);
+    game.advance(1 / 60);
+    expect(game.session.sim.state.altitude).toBeGreaterThan(0);
+  }
+});
+
+test("接管高倍率巡航立即回到一倍，下一次手动调速不会被首个物理步吞掉", () => {
+  for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA"]) {
+    const game = new FlightGame(config, true);
+    game.command("Orbit");
+    game.command("KeyA");
+    game.advance(1 / 60);
+    expect(game.frame().timeScale).toBe(64);
+    game.command(key);
+    expect(game.frame().timeScale).toBe(1);
+    game.command("KeyT");
+    game.advance(1 / 60);
+    expect(game.frame().timeScale).toBe(2);
+  }
+});
+
+test("同一帧分级和恢复不能退回发射台，恢复释放持续的方向键", () => {
+  const game = new FlightGame(config, false);
+  game.command("EnterLaunch");
+  game.command("CloseHelp");
+  game.command("Space");
+  const sim = game.session.sim;
+  for (let i = 0; i < 1500 && sim.state.altitude < 35_000; i++) game.advance(1 / 60);
+  game.command("Space");
+  const stage = sim.snapshot().state;
+  game.command("ArrowDown");
+  game.command("ArrowLeft");
+  game.command("KeyR");
+  expect(sim.state.currentStage).toBe(1);
+  expect(sim.state).toEqual(stage);
+  expect(sim.controls.throttleDown || sim.controls.turnLeft).toBe(false);
+  game.advance(1 / 60);
+  expect(sim.state.altitude).toBeGreaterThan(stage.altitude);
+});
+
+test("下落穿过太空边界不覆盖上升时能继续点火的检查点", () => {
+  const game = new FlightGame(config, false);
+  game.command("EnterLaunch");
+  game.command("CloseHelp");
+  game.command("Space");
+  const sim = game.session.sim;
+  for (let i = 0; i < 2000 && sim.state.altitude < 35_000; i++) game.advance(1 / 60);
+  game.command("Space");
+  let recovered = false;
+  for (let i = 0; i < 12_000 && !recovered; i++) recovered = game.advance(1 / 60) === "recovered";
+  expect(recovered).toBe(true);
+  expect(sim.state.altitude).toBeGreaterThanOrEqual(100_000);
+  expect(sim.state.prevRadialVel).toBeGreaterThan(0);
+  expect(sim.state.ignited).toBe(false);
+});

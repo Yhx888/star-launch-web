@@ -34,12 +34,19 @@ export class MissionController {
     return this.phase;
   }
 
-  // 分级指令能提前改变界面阶段，检查点只比较相邻两个已积分的物理步。
+  onSeparation(state: FlightState): void {
+    this.update(state);
+    // 两次按键可能落在同一渲染帧。分离成功后就应能恢复到新级段。
+    if (!this.freeFlight && state.altitude > 0 && state.prevRadialVel >= 0) this.saveCheckpoint(state);
+  }
+
   finishStep(state: FlightState, previousPhase: FlightPhase, wasThrusting: boolean): FlightPhase {
     const phase = this.update(state);
     const shutdown = wasThrusting && state.throttle === 0 && state.orbit.stable
       && state.orbit.apoapsis + EARTH.radius < MOON.orbitRadius - MOON_SOI_RADIUS;
-    const milestone = phase !== previousPhase && ["STAGE_1", "SPACE", "INSERTION", "ORBIT"].includes(phase);
+    // 回落穿过 100 km 时阶段会退回 STAGE_1，不能把坠落状态当成新里程碑。
+    const milestone = phase !== previousPhase && (phase === "ORBIT" ||
+      (state.prevRadialVel >= 0 && state.altitude > 0 && ["STAGE_1", "SPACE", "INSERTION"].includes(phase)));
     if (!state.crashed && !state.landed && (shutdown || milestone)) this.saveCheckpoint(state);
     return phase;
   }

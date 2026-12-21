@@ -26,6 +26,7 @@ export function mountBrowser(
 
   function handle(event?: GameEvent): void {
     if (!event) return;
+    if (event === "recovered") shell.update(game.screen, game.mapMode, sim.controls);
     if (event === "orbit") saveOrbit(sim.state.orbit.apoapsis);
     if (["restored", "recovered", "restarted", "enteredOrbit"].includes(event)) scene.resetFlightVisuals();
     shell.report(event, sim.config.stages[sim.state.currentStage]!.name);

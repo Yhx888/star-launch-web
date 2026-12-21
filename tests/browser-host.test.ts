@@ -5,6 +5,7 @@ import { mountBrowser } from "../src/platform/browser";
 import type { FlightScene } from "../src/render/scene";
 
 // 挂载正式宿主和事件监听器，只替换界面和显卡。复用相同事件源才能发现旧实例残留。
+const shellUpdate = vi.hoisted(() => vi.fn());
 const buttons = vi.hoisted(() => new Map<string, EventTarget>());
 vi.mock("../src/ui/hud", () => ({
   createHud: () => vi.fn(),
@@ -14,10 +15,11 @@ vi.mock("../src/ui/hud", () => ({
   }
 }));
 vi.mock("../src/ui/shell", () => ({
-  createShell: () => ({ update: vi.fn(), notify: vi.fn(), dismiss: vi.fn(), report: vi.fn() })
+  createShell: () => ({ update: shellUpdate, notify: vi.fn(), dismiss: vi.fn(), report: vi.fn() })
 }));
 
 afterEach(() => {
+  shellUpdate.mockClear();
   buttons.clear();
   vi.unstubAllGlobals();
 });
@@ -49,7 +51,7 @@ function page(hostname = "localhost") {
   function mount() {
     const game = new FlightGame(config, false);
     const scene = {
-      mapMode: false, burnPreview: false, update: vi.fn(), resize: vi.fn(), dispose: vi.fn(),
+      mapMode: false, burnPreview: false, update: vi.fn(), resize: vi.fn(), dispose: vi.fn(), resetFlightVisuals: vi.fn(),
       toggleMapMode() { this.mapMode = !this.mapMode; }
     };
     const host = mountBrowser(canvas as HTMLCanvasElement, game, scene as unknown as FlightScene, vi.fn());
@@ -119,5 +121,20 @@ test("非本机地址正常挂载游戏且不发布飞行调试接口", () => {
   key("Space");
   expect(sim.state.ignited).toBe(true);
   expect(win).not.toHaveProperty("starLaunchDebug");
+  host.dispose();
+});
+
+
+test("撞地自动恢复时控制面板立即清空方向键，待机期间不再请求帧", () => {
+  const { key, flush, mount, pending } = page();
+  const { sim, scene, host } = mount();
+  key("ArrowDown");
+  sim.state = { ...sim.state, altitude: 1, position: { x: 0, y: 6371001 }, velocity: { x: 0, y: -500 } };
+  flush(0);
+  flush(20);
+  expect(scene.resetFlightVisuals).toHaveBeenCalledTimes(1);
+  expect(sim.state.elapsed).toBe(0);
+  expect(shellUpdate).toHaveBeenLastCalledWith("flight", false, expect.objectContaining({ throttleDown: false }));
+  expect(pending.size).toBe(0);
   host.dispose();
 });
