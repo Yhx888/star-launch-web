@@ -26,9 +26,13 @@ export interface OrbitalElements {
   stable: boolean;
 }
 
-export interface FlightState {
+export interface Motion {
   position: Vector2;
   velocity: Vector2;
+  elapsed: number;
+}
+
+export interface FlightState extends Motion {
   angle: number;
   angularVelocity: number;
   throttle: number;
@@ -38,7 +42,7 @@ export interface FlightState {
   ignited: boolean;
   crashed: boolean;
   landed: boolean;
-  elapsed: number;
+  impact?: "earth" | "moon" | "invalid";
   altitude: number;
   acceleration: number;
   dynamicPressure: number;

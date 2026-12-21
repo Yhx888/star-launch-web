@@ -1,9 +1,9 @@
-import { EARTH, MOON, MOON_SOI_RADIUS, moonPosition, moonVelocity, totalGravityAcceleration } from "./physics";
+import { MOON, MOON_SOI_RADIUS, moonPosition, moonVelocity, totalGravityAcceleration } from "./physics";
 import type { FlightPath } from "./orbit";
-import type { Vector2 } from "./types";
+import type { Motion as Sample, Vector2 } from "./types";
+import { boundary, traceStep } from "./world";
 import { magnitude } from "./vector";
 
-type Sample = { position: Vector2; velocity: Vector2; elapsed: number };
 
 function smooth(t: number): number {
   const u = Math.max(0, Math.min(1, t));
@@ -60,27 +60,17 @@ export function predictTransfer(
   let current = start;
   const points = [start.position];
   const end = start.elapsed + Math.min(period, 36_000);
-  const stopped = (s: Sample) => {
-    const radius = magnitude(s.position);
-    return radius <= EARTH.radius || radius >= limit || lunarDistance(s) <= MOON.radius;
-  };
   let closest = Math.min(MOON_SOI_RADIUS, lunarDistance(start));
   let encounterTime: number | undefined;
   for (let i = 0; i < 2400 && current.elapsed < end; i++) {
     const speed = magnitude(current.velocity);
     const dt = Math.min(end - current.elapsed, 24, 0.014 * magnitude(current.position) / Math.max(speed, 1),
       0.024 * lunarDistance(current) / (speed + Math.abs(MOON.angularSpeed) * MOON.orbitRadius));
-    let next = step(current, dt);
-    const hit = stopped(next);
-    if (hit) {
-      let lo = 0, hi = dt;
-      for (let n = 0; n < 32; n++) {
-        const mid = (lo + hi) / 2;
-        if (stopped(step(current, mid))) hi = mid;
-        else lo = mid;
-      }
-      next = step(current, lo);
-    }
+    const at = (offset: number) => step(current, offset);
+    const result = traceStep(current, at(dt), at, true);
+    const beyond = magnitude(result.sample.position) >= limit;
+    const next = beyond ? boundary(dt, at, p => magnitude(p.position) >= limit) : result.sample;
+    const hit = beyond || !!result.impact;
     const moon = moonPosition(next.elapsed);
     const dist = lunarDistance(next, moon);
     points.push(frame.project(next.position, next.elapsed, moon));

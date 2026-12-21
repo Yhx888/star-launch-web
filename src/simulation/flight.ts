@@ -1,5 +1,6 @@
 import { orbitalElements, mapOrbit, type FlightPath } from "./orbit";
-import { EARTH, MOON, ANGULAR_DAMPING, atmosphericDensity, combinedAcceleration, distanceToMoonSurface, dragAcceleration, moonPosition, moonVelocity, totalGravityAcceleration } from "./physics";
+import { EARTH, ANGULAR_DAMPING, atmosphericDensity, combinedAcceleration, dragAcceleration, moonPosition, moonVelocity, totalGravityAcceleration } from "./physics";
+import { relativeMotion, traceStep } from "./world";
 import { coastFrame } from "./transfer";
 import type { FlightState, RocketConfig, Vector2 } from "./types";
 import { dot, magnitude, normalize } from "./vector";
@@ -47,7 +48,7 @@ export function separateStage(state: FlightState, config: RocketConfig): FlightS
   };
 }
 
-export function stepFlight(state: FlightState, config: RocketConfig, dt: number): FlightState {
+function integrate(state: FlightState, config: RocketConfig, dt: number): FlightState {
   if (state.crashed || state.landed || dt <= 0) return state;
   const stage = config.stages[state.currentStage];
   if (!stage) return state;
@@ -96,44 +97,6 @@ export function stepFlight(state: FlightState, config: RocketConfig, dt: number)
     y: state.velocity.y + (accelerationVector.y + finalAcceleration.y) * dt / 2
   };
   const speed = magnitude(velocity);
-  const moonSurfaceGap = distanceToMoonSurface(position, elapsed);
-
-  // 月面接触：相对月球速度决定软着陆还是坠毁（月球在公转，必须用相对速度）
-  if (moonSurfaceGap < 0) {
-    const moonV = moonVelocity(elapsed);
-    const relSpeed = magnitude({ x: velocity.x - moonV.x, y: velocity.y - moonV.y });
-    if (relSpeed <= MOON_LANDING_SPEED_LIMIT && Number.isFinite(relSpeed)) {
-      // 软着陆：把箭体吸附到月面并随月球一起运动，不再积分
-      const moon = moonPosition(elapsed);
-      const outward = normalize({ x: position.x - moon.x, y: position.y - moon.y });
-      const surfacePosition = { x: moon.x + outward.x * MOON.radius, y: moon.y + outward.y * MOON.radius };
-      return {
-        ...state,
-        position: surfacePosition,
-        velocity: { ...moonV },
-        landed: true,
-        ignited: false,
-        throttle: 0,
-        angularVelocity: 0,
-        altitude: magnitude(surfacePosition) - EARTH.radius,
-        elapsed,
-        acceleration: 0,
-        dynamicPressure: 0,
-        orbit: orbitalElements({ position: surfacePosition, velocity: moonV }),
-        prevRadialVel: 0
-      };
-    }
-  }
-
-  const crashed = altitude < 0
-    || moonSurfaceGap < 0
-    || !Number.isFinite(altitude)
-    || !Number.isFinite(speed);
-
-  if (crashed) {
-    return { ...state, crashed: true, ignited: false, throttle: 0, angularVelocity: 0 };
-  }
-
   const radialVel = (position.x * velocity.x + position.y * velocity.y) / magnitude(position);
 
   return {
@@ -149,6 +112,24 @@ export function stepFlight(state: FlightState, config: RocketConfig, dt: number)
     orbit: orbitalElements({ position, velocity }),
     prevRadialVel: radialVel
   };
+}
+
+export function stepFlight(state: FlightState, config: RocketConfig, dt: number): FlightState {
+  const next = integrate(state, config, dt);
+  if (next === state) return state;
+  if (![next.altitude, next.velocity.x, next.velocity.y, next.elapsed].every(Number.isFinite)) {
+    return { ...state, crashed: true, impact: "invalid", ignited: false, throttle: 0, angularVelocity: 0 };
+  }
+  if (next.altitude === 0 && next.velocity.x === 0 && next.velocity.y === 0) return next;
+  const { sample, impact } = traceStep(state, next, offset => integrate(state, config, offset));
+  if (!impact) return next;
+  const stopped = { ...sample, impact, ignited: false, throttle: 0, angularVelocity: 0 };
+  if (impact === "earth" || relativeMotion(sample, "moon").speed > MOON_LANDING_SPEED_LIMIT) {
+    return { ...stopped, crashed: true };
+  }
+  const velocity = moonVelocity(sample.elapsed);
+  return { ...stopped, velocity, landed: true, acceleration: 0, dynamicPressure: 0,
+    orbit: orbitalElements({ position: sample.position, velocity }), prevRadialVel: 0 };
 }
 
 /** 画面只外推一次短点火，让当前弹道和点火后的落点都能看清。 */
@@ -178,15 +159,7 @@ export function forecastFlight(
   for (let i = 0; i < steps && duration > 0; i++) {
     const next = stepFlight(current, config, interval);
     if (next.crashed || next.landed) {
-      let low = 0;
-      let high = interval;
-      for (let n = 0; n < 24; n++) {
-        const mid = (low + high) / 2;
-        const sample = stepFlight(current, config, mid);
-        if (sample.crashed || sample.landed) high = mid;
-        else low = mid;
-      }
-      points.push(displayPosition(stepFlight(current, config, low)));
+      points.push(displayPosition(next));
       return { points };
     }
     current = next;
