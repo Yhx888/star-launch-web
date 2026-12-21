@@ -9,6 +9,8 @@
     "diagnose": "vitest run tests/trajectory-diagnostics.test.ts",
     "check:core": "tsc -p tsconfig.core.json",
     "build": "npm run check:core && tsc --noEmit && vite build",
+    "benchmark": "vitest run tests/mission-matrix.test.ts tests/flight-stress.test.ts --no-file-parallelism",
+    "verify": "npm test && npm run build && node --test scripts/check-build.test.mjs && node scripts/check-build.mjs",
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
