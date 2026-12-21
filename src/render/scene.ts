@@ -96,10 +96,10 @@ export function projectRocketPosition(position: Vector2, altitude: number, time:
 /**
  * 游戏中天体、火箭和所有轨迹共用等比例坐标。局部高度诊断仍可使用地心/月心放大视图。
  */
-export function projectScenePoint(point: Vector2, time: number, uniform = false): THREE.Vector3 {
-  if (uniform) return new THREE.Vector3(point.x, point.y, 0).multiplyScalar(MAP_SCALE);
+export function projectScenePoint(point: Vector2, time: number, uniform = false, out = new THREE.Vector3()): THREE.Vector3 {
+  if (uniform) return out.set(point.x * MAP_SCALE, point.y * MAP_SCALE, 0);
   const projected = projectRocketPosition(point, Math.hypot(point.x, point.y) - EARTH.radius, time);
-  return new THREE.Vector3(projected.x, projected.y, 0);
+  return out.set(projected.x, projected.y, 0);
 }
 
 /**
@@ -127,15 +127,16 @@ export function projectPredictionLine(
   ));
 }
 
+function sampleIndex(index: number, count: number, length: number): number {
+  if (length <= count) return index;
+  return count === 1 ? length - 1 : Math.round(index * (length - 1) / (count - 1));
+}
+
 export function sampleTrajectoryPoints<T>(points: readonly T[], capacity: number): T[] {
   const count = Math.max(0, Math.floor(capacity));
   if (count === 0 || points.length === 0) return [];
   if (points.length <= count) return [...points];
-  if (count === 1) return [points[points.length - 1]!];
-  return Array.from({ length: count }, (_, index) => {
-    const sourceIndex = Math.round(index * (points.length - 1) / (count - 1));
-    return points[sourceIndex]!;
-  });
+  return Array.from({ length: count }, (_, i) => points[sampleIndex(i, count, points.length)]!);
 }
 
 export function mapApsides(points: readonly Vector2[], orbit: Pick<FlightState["orbit"], "apoapsis" | "periapsis">) {
@@ -314,12 +315,29 @@ const PATH_CAPACITY = 1040;
 
 /** WebGL 原生线宽常被限制成一个像素，用固定数量的实例化线段保持屏幕线宽。 */
 export class OrbitLine extends Line2 {
+  private readonly pool: THREE.Vector3[] = [];
+  private readonly projected: THREE.Vector3[] = [];
+
   constructor(color: number, opacity: number) {
     const geometry = new LineGeometry().setPositions(new Float32Array(PATH_CAPACITY * 3));
     super(geometry, new LineMaterial({ color, linewidth: 1.8, opacity, transparent: true, alphaToCoverage: true }));
     const start = geometry.getAttribute("instanceStart") as THREE.InterleavedBufferAttribute;
     start.data.setUsage(THREE.DynamicDrawUsage);
     geometry.instanceCount = 0;
+  }
+
+  /** 返回本帧有效的投影点，下一帧覆盖。每条线最多分配 PATH_CAPACITY 个向量。 */
+  project(path: readonly Vector2[]): readonly THREE.Vector3[] {
+    const count = Math.min(path.length, PATH_CAPACITY);
+    this.visible = count > 1;
+    this.projected.length = count;
+    for (let i = 0; i < count; i++) {
+      const p = path[sampleIndex(i, count, path.length)]!;
+      const out = this.pool[i] ??= new THREE.Vector3();
+      this.projected[i] = projectScenePoint(p, 0, true, out);
+    }
+    this.updatePath(this.projected);
+    return this.projected;
   }
 
   updatePath(points: THREE.Vector3[]): void {
@@ -380,7 +398,7 @@ export class FlightScene {
   forecast?: Trajectory;
   private extension?: { tip: THREE.Vector3; direction: number };
   private lastRenderTime = 0;
-  private displayedPrediction: THREE.Vector3[] = [];
+  private readonly displayedPrediction: THREE.Vector3[] = [];
   mapMode = false;
   burnPreview = false;
 
@@ -642,7 +660,7 @@ export class FlightScene {
     if (!primary) {
       this.prediction.visible = this.incoming.visible = this.encounter.visible = this.burnLine.visible = false;
       this.apsides = { ap: undefined, pe: undefined };
-      this.displayedPrediction = [];
+      this.displayedPrediction.length = 0;
       this.forecast = this.extension = undefined;
     } else if (state !== this.renderedState || this.forecast !== primary || this.burnLine.visible !== !!burn) {
       this.forecast = primary;
@@ -655,22 +673,15 @@ export class FlightScene {
       this.prediction.material.opacity = this.mapMode ? 0.7 : 0.96;
       this.incoming.material.color.copy(this.prediction.material.color);
       this.incoming.material.opacity = this.mapMode ? 0.7 : 0.78;
-      this.displayedPrediction = [];
-      const draw = (line: OrbitLine, path: Vector2[]) => {
-        line.visible = path.length > 1;
-        const samples = sampleTrajectoryPoints(path, PATH_CAPACITY);
-        const points = projectPredictionLine(samples);
-        line.updatePath(points);
-        this.displayedPrediction.push(...points);
-      };
-      draw(this.prediction, forward);
+      this.displayedPrediction.length = 0;
+      this.displayedPrediction.push(...this.prediction.project(forward));
       this.extension = undefined;
       if (["range", "time", "budget"].includes(primary.end) && this.displayedPrediction.length > 1) {
         const tip = this.displayedPrediction.at(-1)!, previous = this.displayedPrediction.at(-2)!;
         this.extension = { tip, direction: Math.atan2(previous.y - tip.y, tip.x - previous.x) };
       }
-      draw(this.incoming, behind);
-      draw(this.burnLine, burn ? frame.forward(burn) : []);
+      this.displayedPrediction.push(...this.incoming.project(behind));
+      this.displayedPrediction.push(...this.burnLine.project(burn ? frame.forward(burn) : []));
 
       this.encounter.visible = arrival !== undefined && arrival - state.elapsed > 1;
       if (arrival !== undefined) {
@@ -816,7 +827,7 @@ export class FlightScene {
   resetFlightVisuals(): void {
     this.trailPoints.length = 0;
     writeTrailBuffer(this.trailPoints, this.trailGeometry);
-    this.displayedPrediction = [];
+    this.displayedPrediction.length = 0;
     this.renderedState = undefined;
     this.forecast = this.extension = undefined;
     this.lastStage = 0;

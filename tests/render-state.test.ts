@@ -430,3 +430,26 @@ test("级段底部偏移使着陆时可见箭体不悬空", () => {
   expect(stageBottomY(0)).toBe(0);
   expect(stageBottomY(2)).toBeCloseTo(2.6 + 0.07 + 2.1 + 0.07, 5);
 });
+
+test("轨迹重绘复用投影点，短弧和超长轨迹交替时不泄漏旧顶点", () => {
+  const line = new OrbitLine(0xffffff, 1);
+  const arc = Array.from({ length: 3000 }, (_, i) => ({ x: i * 1e5, y: 2e5 }));
+  const first = line.project(arc);
+  const start = first[0]!;
+  const end = first.at(-1)!;
+  expect(first).toHaveLength(1040);
+  expect(end.x).toBeCloseTo(2999);
+  const short = line.project(arc.slice(20, 22));
+  expect(short).toHaveLength(2);
+  expect(short[0]).toBe(start);
+  expect(short[0]!.x).toBeCloseTo(20);
+  expect(line.geometry.instanceCount).toBe(1);
+  expect(line.project([])).toHaveLength(0);
+  expect(line.visible).toBe(false);
+  expect(line.geometry.instanceCount).toBe(0);
+  const next = line.project(arc);
+  expect(next.at(-1)).toBe(end);
+  expect(line.geometry.instanceCount).toBe(1039);
+  line.geometry.dispose();
+  line.material.dispose();
+});
