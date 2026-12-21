@@ -50,14 +50,22 @@ function page(hostname = "localhost") {
   }
   function mount() {
     const game = new FlightGame(config, false);
+    let submitted = 0;
     const scene = {
       mapMode: false, burnPreview: false, update: vi.fn(), resize: vi.fn(), dispose: vi.fn(), resetFlightVisuals: vi.fn(),
-      toggleMapMode() { this.mapMode = !this.mapMode; }
+      toggleMapMode() { this.mapMode = !this.mapMode; },
+      inspectFrame: vi.fn(() => ({
+        frame: ++submitted, loss: false, stale: false, missing: false, centerError: 0, lengthError: 0, mapExtent: 0, geometries: 7
+      }))
     };
     const host = mountBrowser(canvas as HTMLCanvasElement, game, scene as unknown as FlightScene, vi.fn());
     click("enter-button");
     click("close-help-button");
-    return { sim: game.session.sim, scene, host };
+    const debug = Reflect.get(win, "starLaunchDebug") as {
+      measure(active: boolean): void; setManual(active: boolean): void; step(n: number): void;
+      stats: { frames: number; realTime?: { seconds: number; fps: number; p95: number; max: number; longFrames: number } };
+    };
+    return { sim: game.session.sim, scene, host, debug };
   }
   return { win, doc, canvas, pending, key, click, hide, flush, mount };
 }
@@ -136,5 +144,39 @@ test("撞地自动恢复时控制面板立即清空方向键，待机期间不�
   expect(sim.state.elapsed).toBe(0);
   expect(shellUpdate).toHaveBeenLastCalledWith("flight", false, expect.objectContaining({ throttleDown: false }));
   expect(pending.size).toBe(0);
+  host.dispose();
+});
+
+
+test("实时验收只测有效飞行帧，长帧记录未截断的间隔，暂停与人工步进不混入统计", () => {
+  const { mount, key, flush } = page();
+  const { debug, scene, host, sim } = mount();
+  key("Space");
+  flush(100);
+  flush(120);
+  expect(scene.inspectFrame).not.toHaveBeenCalled();
+  debug.measure(true);
+  for (let n = 1; n <= 99; n++) flush(120 + n * 10);
+  const before = sim.state.elapsed;
+  flush(1260);
+  expect(sim.state.elapsed - before).toBeCloseTo(0.3, 8);
+  key("Escape");
+  flush(1300);
+  key("Escape");
+  flush(90000);
+  expect(debug.stats.frames).toBe(100);
+  const stats = debug.stats.realTime!;
+  expect(stats.seconds).toBeCloseTo(1.14, 6);
+  expect(stats.fps).toBeCloseTo(100 / 1.14, 4);
+  expect(stats.p95).toBe(10);
+  expect(stats.max).toBeCloseTo(150, 6);
+  expect(stats.longFrames).toBe(1);
+  debug.measure(false);
+  flush(90020);
+  expect(debug.stats.frames).toBe(100);
+  debug.setManual(true);
+  debug.step(5);
+  expect(debug.stats.frames).toBe(5);
+  expect(debug.stats.realTime).toBeUndefined();
   host.dispose();
 });
