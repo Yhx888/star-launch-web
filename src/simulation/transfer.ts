@@ -1,29 +1,26 @@
-import { MOON, MOON_SOI_RADIUS, moonPosition, moonVelocity, totalGravityAcceleration } from "./physics";
-import type { FlightPath } from "./orbit";
+import { MOON, MOON_SOI_RADIUS, moonPosition, totalGravityAcceleration } from "./physics";
 import type { Motion as Sample, Vector2 } from "./types";
-import { boundary, traceStep } from "./world";
+import { boundary, relativeMotion, traceStep } from "./world";
 import { magnitude } from "./vector";
 
+export type PathEnd = "closed" | "earth-impact" | "moon-impact" | "range" | "time" | "budget" | "invalid" | "inactive";
 
-function smooth(t: number): number {
-  const u = Math.max(0, Math.min(1, t));
-  return u * u * (3 - 2 * u);
+export interface LunarApproach {
+  kind: "flyby" | "impact";
+  sample: Sample;
+  altitude: number;
 }
 
-/** 整次预报使用同一参考系。高速飞掠保持地心惯性系，着陆时相对月面显示。 */
-export function coastFrame(state: Sample) {
-  const start = moonPosition(state.elapsed);
-  const speed = moonVelocity(state.elapsed);
-  const d = Math.hypot(state.position.x - start.x, state.position.y - start.y);
-  const v = Math.hypot(state.velocity.x - speed.x, state.velocity.y - speed.y);
-  const follow = smooth((MOON_SOI_RADIUS - d) / 3_000_000) * smooth((8_000 - v) / 3_000);
-  const epoch = (t: number) => state.elapsed + (t - state.elapsed) * (1 - follow);
-  const project = (p: Vector2, t: number, moon: Vector2) => {
-    if (!follow) return p;
-    const center = follow === 1 ? start : moonPosition(epoch(t));
-    return { x: p.x + (center.x - moon.x), y: p.y + (center.y - moon.y) };
-  };
-  return { follow, epoch, project };
+export interface Trajectory {
+  samples: Sample[];
+  points: Vector2[];
+  end: PathEnd;
+  approach?: LunarApproach;
+  encounterTime?: number;
+}
+
+export function trajectory(samples: Sample[], end: PathEnd, approach?: LunarApproach): Trajectory {
+  return { samples, points: samples.map(s => s.position), end, approach, encounterTime: approach?.sample.elapsed };
 }
 
 function move(p: Vector2, v: Vector2, dt: number): Vector2 {
@@ -55,14 +52,13 @@ function lunarDistance(s: Sample, moon = moonPosition(s.elapsed)): number {
 }
 
 export function predictTransfer(
-  start: Sample, period: number, limit: number, frame = coastFrame(start)
-): FlightPath {
+  start: Sample, horizon: number, limit: number, maxSteps = 2400
+): Trajectory {
   let current = start;
-  const points = [start.position];
-  const end = start.elapsed + Math.min(period, 36_000);
-  let closest = Math.min(MOON_SOI_RADIUS, lunarDistance(start));
-  let encounterTime: number | undefined;
-  for (let i = 0; i < 2400 && current.elapsed < end; i++) {
+  const samples = [start];
+  const end = start.elapsed + Math.min(horizon, 36_000);
+  let approach: LunarApproach | undefined;
+  for (let i = 0; i < maxSteps && current.elapsed < end; i++) {
     const speed = magnitude(current.velocity);
     const dt = Math.min(end - current.elapsed, 24, 0.014 * magnitude(current.position) / Math.max(speed, 1),
       0.024 * lunarDistance(current) / (speed + Math.abs(MOON.angularSpeed) * MOON.orbitRadius));
@@ -70,16 +66,22 @@ export function predictTransfer(
     const result = traceStep(current, at(dt), at, true);
     const beyond = magnitude(result.sample.position) >= limit;
     const next = beyond ? boundary(dt, at, p => magnitude(p.position) >= limit) : result.sample;
-    const hit = beyond || !!result.impact;
-    const moon = moonPosition(next.elapsed);
-    const dist = lunarDistance(next, moon);
-    points.push(frame.project(next.position, next.elapsed, moon));
-    if (dist < closest) {
-      closest = dist;
-      encounterTime = frame.epoch(next.elapsed);
+    if (!Number.isFinite(next.position.x + next.position.y + next.velocity.x + next.velocity.y + next.elapsed)
+        || next.elapsed <= current.elapsed) return trajectory(samples, "invalid", approach);
+
+    // 只有相对径向速度从负到正才能证明一次飞掠。到达预报边界不能推断已经最近。
+    if (result.closest && result.closest.elapsed < next.elapsed) {
+      const altitude = relativeMotion(result.closest, "moon").gap;
+      if (altitude < MOON_SOI_RADIUS - MOON.radius && altitude < (approach?.altitude ?? Infinity)) {
+        approach = { kind: "flyby", sample: result.closest, altitude };
+        if (result.closest.elapsed > current.elapsed) samples.push(result.closest);
+      }
     }
-    if (hit || next.elapsed <= current.elapsed) break;
+    samples.push(next);
+    if (result.impact === "moon") return trajectory(samples, "moon-impact", { kind: "impact", sample: next, altitude: 0 });
+    if (result.impact === "earth") return trajectory(samples, "earth-impact", approach);
+    if (beyond) return trajectory(samples, "range", approach);
     current = next;
   }
-  return { points, encounterTime };
+  return trajectory(samples, current.elapsed >= end ? "time" : "budget", approach);
 }

@@ -1,6 +1,6 @@
 import { EARTH, MOON, MOON_SOI_RADIUS, ANGULAR_DAMPING, distanceToMoonSurface, gravityAcceleration, moonInfluenceWeight, moonPerturbationAcceleration, moonPosition, moonVelocity } from "./physics";
-import { coastFrame, predictTransfer } from "./transfer";
-import type { FlightState, OrbitalElements, Vector2 } from "./types";
+import { predictTransfer, trajectory, type Trajectory } from "./transfer";
+import type { FlightState, Motion, OrbitalElements, Vector2 } from "./types";
 import { dot, magnitude } from "./vector";
 
 export function circularOrbitSpeed(radius: number): number {
@@ -370,7 +370,7 @@ export function predictCoast(
 }
 
 /** 接近逃逸时半长轴趋向无穷。沿当前位置向后按半径采样，避免用偏近点角做大数相减。 */
-function departureArc(position: Vector2, velocity: Vector2, orbit: OrbitalElements, extent: number): Vector2[] {
+function departureArc(position: Vector2, velocity: Vector2, orbit: OrbitalElements): Vector2[] {
   const r = magnitude(position);
   const h = position.x * velocity.y - position.y * velocity.x;
   const p = h * h / EARTH.mu;
@@ -380,7 +380,7 @@ function departureArc(position: Vector2, velocity: Vector2, orbit: OrbitalElemen
   const end = EARTH.radius + Math.max(0, orbit.periapsis);
   const points = [position];
   for (let i = 1; i <= 64; i++) {
-    const radius = end + (r - end) * (1 - extent * i / 64) ** 2;
+    const radius = end + (r - end) * (1 - i / 64) ** 2;
     const theta = angle + Math.sign(h) * (anomaly(radius) - start);
     points.push({ x: radius * Math.cos(theta), y: radius * Math.sin(theta) });
   }
@@ -389,60 +389,70 @@ function departureArc(position: Vector2, velocity: Vector2, orbit: OrbitalElemen
 
 /** 两种视角共用的瞬时轨道。反向段是当前圆锥曲线的延长线，与实际航迹分开。 */
 export function mapOrbit(
-  state: Pick<FlightState, "position" | "velocity" | "elapsed" | "orbit">,
-  frame?: ReturnType<typeof coastFrame>
-): FlightPath & { behind: Vector2[] } {
+  state: Motion & { orbit: OrbitalElements }
+): Trajectory & { behind: Vector2[] } {
   const { position, velocity, orbit } = state;
   const { eccentricity: e, semiMajorAxis: a } = orbit;
   const ap = orbit.apoapsis + EARTH.radius;
   const pe = orbit.periapsis + EARTH.radius;
-  let forward: FlightPath | undefined;
-  let extent = 1;
+  const period = 2 * Math.PI * Math.sqrt(a ** 3 / EARTH.mu);
+  let forward: Trajectory | undefined;
   if (ap >= MOON.orbitRadius - MOON_SOI_RADIUS && (pe <= MOON.orbitRadius + MOON_SOI_RADIUS || !Number.isFinite(a))) {
-    const reference = frame ?? coastFrame(state);
-    const period = 2 * Math.PI * Math.sqrt(a ** 3 / EARTH.mu);
     const limit = Math.max(CONIC_MAX_RADIUS, magnitude(position) * 1.5);
-    forward = predictTransfer(state, period, limit, reference);
-    if (reference.follow === 1 || e < 1e-8) return { ...forward, behind: [] };
-    extent = (1 - reference.follow) * Math.min(1, e / 0.12);
+    // 月球摄动会改变回落时刻。可能撞地时不能把起始地心周期当作飞行终点。
+    forward = predictTransfer(state, orbit.periapsis < 0 ? 36_000 : period, limit);
+    if (e < 1e-8) return { ...forward, behind: [] };
     if (ap > limit) {
-      const behind = dot(position, velocity) > 0 ? departureArc(position, velocity, orbit, extent) : [];
+      const behind = dot(position, velocity) > 0 ? departureArc(position, velocity, orbit) : [];
       return { ...forward, behind };
     }
-  } else if (orbit.periapsis >= 0) {
-    return { ...predictCoast(position, velocity, state.elapsed), behind: [] };
   }
 
-  // 只采样地表以上的偏近点角区间。低空短弧若按整圈分配采样，往往只能分到两三个点。
-  const radius = magnitude(position);
+  // 统一以偏近点角参数化地心椭圆，开普勒方程给出物理时刻，导数给出速度。
+  const closed = orbit.periapsis >= 0;
   const h = position.x * velocity.y - position.y * velocity.x;
   const b = h * Math.sqrt(a / EARTH.mu);
-  const anomalyAt = (r: number) => Math.acos(Math.min(1, Math.max(-1, (1 - r / a) / e)));
-  const surface = orbit.periapsis >= 0 ? 0 : anomalyAt(EARTH.radius);
-  const start = dot(position, velocity) >= 0 ? anomalyAt(radius) : 2 * Math.PI - anomalyAt(radius);
+  const n = Math.sqrt(EARTH.mu / a ** 3);
+  const surface = closed ? 0 : Math.acos(Math.min(1, Math.max(-1, (1 - EARTH.radius / a) / e)));
+  const anomaly = Math.atan2(dot(position, velocity) / Math.sqrt(EARTH.mu * a), 1 - magnitude(position) / a);
+  const start = anomaly < 0 ? anomaly + 2 * Math.PI : anomaly;
   const rotation = Math.atan2(position.y, position.x) - Math.atan2(b * Math.sin(start), a * (Math.cos(start) - e));
   const cos = Math.cos(rotation), sin = Math.sin(rotation);
-  const arc = (end: number) => {
-    const points = [{ ...position }];
+  const rotate = (x: number, y: number) => ({ x: x * cos - y * sin, y: x * sin + y * cos });
+  const samples: Motion[] = [state];
+  const behind: Vector2[] = [];
+  const sampleArc = (end: number, reverse: boolean) => {
     let from = start;
     const appendTo = (to: number) => {
       const count = Math.max(64, Math.ceil(Math.abs(to - from) * CONIC_SAMPLES / (2 * Math.PI)));
       for (let i = 1; i <= count; i++) {
         const angle = from + (to - from) * i / count;
-        const x = a * (Math.cos(angle) - e);
-        const y = b * Math.sin(angle);
-        points.push({ x: x * cos - y * sin, y: x * sin + y * cos });
+        const c = Math.cos(angle), s = Math.sin(angle);
+        const p = rotate(a * (c - e), b * s);
+        if (reverse) {
+          behind.push(p);
+          continue;
+        }
+        const elapsed = state.elapsed + (angle - start - e * (s - Math.sin(start))) / n;
+        if (elapsed <= samples.at(-1)!.elapsed) continue;
+        const rate = n / (1 - e * c);
+        samples.push({ position: p, velocity: rotate(-a * s * rate, b * c * rate), elapsed });
       }
       from = to;
     };
     if ((start - Math.PI) * (end - Math.PI) < 0) appendTo(Math.PI);
     appendTo(end);
-    return points;
   };
-  // 有界弹道的反向段越过远地点后仍经过拱点。回到近地点前收短，避免绕满一圈后突然消失。
-  if (orbit.periapsis >= 0) extent *= Math.min(1, (2 * Math.PI - start) / (Math.PI / 2));
-  const behind = arc(start + (surface - start) * extent);
-  return { ...(forward ?? { points: arc(2 * Math.PI - surface) }), behind };
+  if (!closed || forward) {
+    let extent = closed ? Math.min(1, e / 0.12) : 1;
+    if (closed) extent *= Math.min(1, (2 * Math.PI - start) / (Math.PI / 2));
+    behind.push(position);
+    sampleArc(start + (surface - start) * extent, true);
+  }
+  if (forward) return { ...forward, behind };
+  sampleArc(closed ? start + 2 * Math.PI : 2 * Math.PI - surface, false);
+  if (closed) samples[samples.length - 1] = { position, velocity, elapsed: state.elapsed + period };
+  return { ...trajectory(samples, closed ? "closed" : "earth-impact"), behind };
 }
 
 function wrapAngle(angle: number): number {

@@ -1,8 +1,8 @@
-import { orbitalElements, mapOrbit, type FlightPath } from "./orbit";
-import { EARTH, ANGULAR_DAMPING, atmosphericDensity, combinedAcceleration, dragAcceleration, moonPosition, moonVelocity, totalGravityAcceleration } from "./physics";
+import { orbitalElements, mapOrbit } from "./orbit";
+import { EARTH, ANGULAR_DAMPING, atmosphericDensity, combinedAcceleration, dragAcceleration, moonVelocity, totalGravityAcceleration } from "./physics";
 import { relativeMotion, traceStep } from "./world";
-import { coastFrame } from "./transfer";
-import type { FlightState, RocketConfig, Vector2 } from "./types";
+import { trajectory, type Trajectory } from "./transfer";
+import type { FlightState, Motion, RocketConfig, Vector2 } from "./types";
 import { dot, magnitude, normalize } from "./vector";
 
 // 月面软着陆阈值：相对月球速度低于此值视为成功着陆而非坠毁
@@ -145,30 +145,26 @@ export function predictFlightPath(state: FlightState, config: RocketConfig, hori
 
 export function forecastFlight(
   state: FlightState, config: RocketConfig, horizon: number, dt: number, burnSeconds = burnPreviewSeconds(state.altitude)
-): FlightPath {
-  if (state.landed || state.crashed) return { points: [] };
+): Trajectory {
+  if (state.landed || state.crashed) return trajectory([], "inactive");
   const thrusting = state.ignited && state.throttle > 0;
   const duration = thrusting ? Math.min(horizon, burnSeconds) : 0;
-  const points = [state.position];
-  const frame = coastFrame(state);
-  const displayPosition = (sample: FlightState) =>
-    frame.project(sample.position, sample.elapsed, moonPosition(sample.elapsed));
+  const samples: Motion[] = [state];
   let current = state;
   const steps = Math.max(1, Math.ceil(duration / Math.min(0.25, dt)));
   const interval = duration / steps;
   for (let i = 0; i < steps && duration > 0; i++) {
     const next = stepFlight(current, config, interval);
     if (next.crashed || next.landed) {
-      points.push(displayPosition(next));
-      return { points };
+      samples.push(next);
+      if (next.impact === "moon") return trajectory(samples, "moon-impact", { kind: "impact", sample: next, altitude: 0 });
+      return trajectory(samples, next.impact === "earth" ? "earth-impact" : "invalid");
     }
     current = next;
-    points.push(displayPosition(current));
+    samples.push(current);
   }
-  if (duration >= horizon) return { points };
-  // 直接用关机瞬间的速度，避免末两点差分带来的半步推力误差。
-  const coast = mapOrbit({ ...current, orbit: orbitalElements(current) }, frame);
+  if (duration >= horizon) return trajectory(samples, "time");
+  const coast = mapOrbit({ ...current, orbit: orbitalElements(current) });
   if (!thrusting) return coast;
-  for (const point of coast.points.slice(1)) points.push(point);
-  return { points, encounterTime: coast.encounterTime };
+  return trajectory(samples.concat(coast.samples.slice(1)), coast.end, coast.approach);
 }
