@@ -31,6 +31,14 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
       detail: "相对月面速度 0 m/s。按 R 返回轨道，或按 Esc 重新发射。"
     };
   }
+  if (!autopilot && !Number.isFinite(state.orbit.apoapsis)) {
+    return {
+      title: "地心逃逸轨迹",
+      detail: state.ignited && state.throttle > 0
+        ? "按住 ↓ 收油。要返回地球轨道，可逆向制动或按 R 恢复检查点。"
+        : "沿速度反方向点火减速，或按 R 恢复检查点。"
+    };
+  }
   const gap = distanceToMoonSurface(state.position, state.elapsed);
   if (gap < MOON_SOI_RADIUS - MOON.radius) {
     const moonV = moonVelocity(state.elapsed);

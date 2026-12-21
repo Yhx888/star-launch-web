@@ -10,12 +10,14 @@ describe("固定火箭", () => {
     expect(stepFlight(state, rocketConfig, 1 / 120).crashed).toBe(true);
   });
 
-  test("真空圆轨道滑行千秒，半径偏差小于一米", () => {
+  test("真空滑行千秒计入移动月球，位置与独立四阶积分误差小于一米", () => {
     const radius = EARTH.radius + 250_000;
     let state = { ...createInitialFlightState(rocketConfig), altitude: 250_000,
       position: { x: 0, y: radius }, velocity: { x: Math.sqrt(EARTH.mu / radius), y: 0 } };
     for (let i = 0; i < 120_000; i++) state = stepFlight(state, rocketConfig, 1 / 120);
-    expect(Math.abs(state.altitude - 250_000)).toBeLessThan(1);
+    // 独立 RK4 基准，步长 0.25 s，地月直接项和地心间接项均按牛顿引力计算。
+    expect(Math.hypot(state.position.x - 6_106_790.27519, state.position.y - 2_577_683.67554)).toBeLessThan(1);
+    expect(Math.abs(state.altitude - 257_524.76772)).toBeLessThan(1);
   });
 
   test("发射台静止状态的实际加速度为零", () => {

@@ -1,5 +1,6 @@
 import { orbitalElements, mapOrbit, type FlightPath } from "./orbit";
-import { EARTH, MOON, ANGULAR_DAMPING, atmosphericDensity, combinedAcceleration, distanceToMoonSurface, dragAcceleration, moonInfluenceWeight, moonPosition, moonVelocity, totalGravityAcceleration } from "./physics";
+import { EARTH, MOON, ANGULAR_DAMPING, atmosphericDensity, combinedAcceleration, distanceToMoonSurface, dragAcceleration, moonPosition, moonVelocity, totalGravityAcceleration } from "./physics";
+import { coastFrame } from "./transfer";
 import type { FlightState, RocketConfig, Vector2 } from "./types";
 import { dot, magnitude, normalize } from "./vector";
 
@@ -168,16 +169,9 @@ export function forecastFlight(
   const thrusting = state.ignited && state.throttle > 0;
   const duration = thrusting ? Math.min(horizon, burnSeconds) : 0;
   const points = [state.position];
-  const moon = moonPosition(state.elapsed);
-  // 积分使用运动中的月球，显示时把近月点换回当前月心参考系。
-  const displayPosition = (sample: FlightState) => {
-    const center = moonPosition(sample.elapsed);
-    const weight = moonInfluenceWeight(Math.hypot(sample.position.x - center.x, sample.position.y - center.y));
-    return {
-      x: sample.position.x + weight * (moon.x - center.x),
-      y: sample.position.y + weight * (moon.y - center.y)
-    };
-  };
+  const frame = coastFrame(state);
+  const displayPosition = (sample: FlightState) =>
+    frame.project(sample.position, sample.elapsed, moonPosition(sample.elapsed));
   let current = state;
   const steps = Math.max(1, Math.ceil(duration / Math.min(0.25, dt)));
   const interval = duration / steps;
@@ -200,10 +194,8 @@ export function forecastFlight(
   }
   if (duration >= horizon) return { points };
   // 直接用关机瞬间的速度，避免末两点差分带来的半步推力误差。
-  const coast = mapOrbit({ ...current, orbit: orbitalElements(current) });
+  const coast = mapOrbit({ ...current, orbit: orbitalElements(current) }, frame);
   if (!thrusting) return coast;
-  const offsetX = points.at(-1)!.x - current.position.x;
-  const offsetY = points.at(-1)!.y - current.position.y;
-  for (const point of coast.points.slice(1)) points.push({ x: point.x + offsetX, y: point.y + offsetY });
+  for (const point of coast.points.slice(1)) points.push(point);
   return { points, encounterTime: coast.encounterTime };
 }

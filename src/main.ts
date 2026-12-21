@@ -87,7 +87,7 @@ function updateInterface(): void {
   ui.dynamicPressure.textContent = `${(state.dynamicPressure / 1_000).toFixed(1)} kPa`;
   ui.apoapsis.textContent = state.altitude > 0 ? formatApsis(state.orbit.apoapsis) : "--";
   ui.periapsis.textContent = state.altitude > 0 ? formatApsis(state.orbit.periapsis) : "--";
-  ui.phaseName.textContent = state.landed ? "月面着陆" : phaseName(phase);
+  ui.phaseName.textContent = state.landed ? "月面着陆" : phaseName(phase, state.orbit.apoapsis);
   ui.mode.textContent = state.landed ? "任务完成" : simulator.controls.autopilot ? "自动驾驶" : "手动驾驶";
   ui.stage.disabled = ui.time.disabled = ui.autopilot.disabled = state.landed;
   ui.phaseIndex.textContent = String(phaseIndex).padStart(2, "0");

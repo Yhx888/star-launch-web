@@ -21,6 +21,17 @@ describe("界面数据", () => {
     });
   });
 
+  test("手动达到逃逸能量后优先提示收油和恢复，不再要求顺行加速", () => {
+    const base = createInitialFlightState(rocketConfig);
+    const state = { ...base, altitude: 13_628_200, currentStage: 2, ignited: true, throttle: 1,
+      orbit: { ...base.orbit, apoapsis: Infinity, eccentricity: 2 } };
+    const guide = flightGuidance(state, "INSERTION", false);
+    expect(phaseName("INSERTION", state.orbit.apoapsis)).toBe("地心逃逸");
+    expect(guide.title).toContain("逃逸");
+    expect(guide.detail).toContain("↓");
+    expect(guide.detail).toContain("R");
+  });
+
   test("高度和速度使用适合飞行阅读的单位", () => {
     expect(formatAltitude(850)).toBe("850 m");
     expect(formatAltitude(125_400)).toBe("125.4 km");

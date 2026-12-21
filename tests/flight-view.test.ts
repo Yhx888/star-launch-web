@@ -99,7 +99,7 @@ test.each(["ArrowRight", "ArrowLeft"])("实飞按住 %s 再反向修正，两种
         let maxError = 0;
         for (const [i, p] of line.entries()) {
           const screen = p.clone().project(camera);
-          expect(Math.max(Math.abs(screen.x), Math.abs(screen.y))).toBeLessThan(1);
+          if (map) expect(Math.max(Math.abs(screen.x), Math.abs(screen.y))).toBeLessThan(1);
           maxError = Math.max(maxError, Math.hypot(p.x - raw[i]!.x * scale, p.y - raw[i]!.y * scale));
         }
         expect(maxError * 720 / (2 * camera.top)).toBeLessThan(0.1);
@@ -177,16 +177,38 @@ test("月面最后五公里能看清着陆轨迹，贴地时尾焰仍在月面�
   view.dispose();
 });
 
-test("整条预测线纳入镜头后，16 至 35 公里自动上升仍有明显屏幕位移", () => {
-  const { sim, view, to } = launch();
-  sim.controls.autopilot = true;
-  const screenY = (h: number) => {
-    to(h);
-    view.update(sim.state, sim.state.elapsed);
-    return (1 - paths()[0]![0]!.project(camera).y) * 360;
+test("火箭视角固定屏幕中心和可见长度，分级、开关预估、地图往返都不触发变焦", () => {
+  const { sim, view, to, hold } = launch();
+  const check = () => {
+    const { state } = sim;
+    view.update(state, state.elapsed);
+    const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
+    const middle = rocketVisualCenterY(state.currentStage);
+    const center = rocket.localToWorld(new THREE.Vector3(0, middle, 0)).project(camera);
+    const tip = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(0) * 2, 0)).project(camera);
+    expect(Math.hypot(center.x * 640, center.y * 360)).toBeLessThan(0.1);
+    expect(Math.hypot(tip.x * 640, tip.y * 360)).toBeCloseTo(56, 2);
+    return camera.top;
   };
-  const mid = screenY(16_000);
-  expect(mid - screenY(35_000)).toBeGreaterThan(50);
+  const initial = check();
+  to(2000);
+  hold("ArrowRight", 48);
+  for (const h of [3000, 16_000, 35_000, 105_000, 150_000]) {
+    to(h);
+    const size = check();
+    if (h === 35_000 || h === 105_000) {
+      sim.activateStage();
+      check();
+      sim.activateStage();
+    }
+    view.toggleBurnPreview();
+    expect(check()).toEqual(size);
+    view.toggleMapMode();
+    view.update(sim.state, 0);
+    view.toggleMapMode();
+    expect(check()).toEqual(size);
+  }
+  expect(camera.top).toBeGreaterThan(initial);
   view.dispose();
 });
 
@@ -225,6 +247,24 @@ test("沿地平线入轨点火时，喷口与地表的距离不能截短平行�
   view.dispose();
 });
 
+test("地图中当前月面遮住背后的轨迹，交会采用抵达时刻，离屏标注不占用火箭视角", () => {
+  const { sim, view, to, hold } = launch();
+  to(2000);
+  hold("ArrowRight", 50);
+  to(16_000);
+  view.update(sim.state, 0);
+  expect(view.mapMarker("ap")).toBeUndefined();
+  view.toggleMapMode();
+  view.update(sim.state, 0);
+  expect(view.mapMarker("ap")).toBeDefined();
+  const moon = world.children.find(o => o instanceof THREE.Mesh && o.geometry.type === "CircleGeometry"
+    && Math.abs(o.geometry.parameters.radius - MOON.radius * 1e-5) < 0.001)!;
+  for (const line of world.children.filter(o => o instanceof OrbitLine)) {
+    expect(moon.position.z).toBeGreaterThan(line.position.z);
+  }
+  view.dispose();
+});
+
 test("大幅左转后滑过远地点，文字避开箭身，下降时箭尾不提前进入地面", () => {
   const { sim, view, to, hold } = launch();
   to(2000);
@@ -242,6 +282,51 @@ test("大幅左转后滑过远地点，文字避开箭身，下降时箭尾不�
   const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
   const nozzle = rocket.localToWorld(new THREE.Vector3());
   expect(Math.hypot(nozzle.x, nozzle.y)).toBeGreaterThan(EARTH.radius * 1e-5);
+  view.dispose();
+});
+
+test("三级满推力掠月穿出进近窗口，每帧两条预测线都保持平滑，火箭居中", { timeout: 30_000 }, () => {
+  const { sim, view } = launch();
+  sim.enterFreeFlight();
+  const position = { x: 7_484_902.909931, y: 18_545_733.446507 };
+  const velocity = { x: 23_483.851679, y: 25_925.067219 };
+  sim.state = {
+    ...sim.state, position, velocity, angle: Math.atan2(velocity.y, velocity.x),
+    altitude: Math.hypot(position.x, position.y) - EARTH.radius, orbit: orbitalElements({ position, velocity })
+  };
+  sim.ignite();
+  sim.timeScale = 16;
+  view.toggleBurnPreview();
+  let lastHeading = 0, maxTurn = 0;
+  for (let i = 0; i < 720; i++) {
+    sim.update(1 / 60);
+    view.update(sim.state, i / 60);
+    const lines = world.children.filter((o): o is OrbitLine => o instanceof OrbitLine && o.visible);
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    for (const line of lines.slice(-2)) {
+      const start = line.geometry.getAttribute("instanceStart");
+      const end = line.geometry.getAttribute("instanceEnd");
+      let heading: number | undefined;
+      for (let k = 0; k < line.geometry.instanceCount; k++) {
+        const dx = end.getX(k) - start.getX(k), dy = end.getY(k) - start.getY(k);
+        if (Math.hypot(dx, dy) < 0.005) continue;
+        const angle = Math.atan2(dy, dx);
+        if (heading !== undefined) maxTurn = Math.max(maxTurn, Math.abs(Math.sin(angle - heading)));
+        if (heading === undefined && line === lines.at(-2)) {
+          if (lastHeading) maxTurn = Math.max(maxTurn, Math.abs(Math.sin(angle - lastHeading)));
+          lastHeading = angle;
+        }
+        heading = angle;
+      }
+    }
+    const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
+    const mid = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(2), 0)).project(camera);
+    expect(Math.hypot(mid.x, mid.y)).toBeLessThan(1e-6);
+  }
+  expect(maxTurn).toBeLessThan(0.005);
+  expect(sim.state.crashed).toBe(false);
+  const moon = moonPosition(sim.state.elapsed);
+  expect(Math.hypot(sim.state.position.x - moon.x, sim.state.position.y - moon.y)).toBeGreaterThan(6_000_000);
   view.dispose();
 });
 
@@ -282,6 +367,68 @@ test("入轨变焦和开启推力预估不能让轨迹锚点滑向喷口", () =>
     const start = paths()[0]![0]!;
     expect(Math.hypot(start.x - center.x, start.y - center.y) * 360 / camera.top).toBeLessThan(0.1);
   }
+  view.dispose();
+});
+
+test.each([false, true])("发射至着陆每一帧检查火箭中心、箭长、地图取景与轨迹连续性，推力预估 %s", { timeout: 120_000 }, (preview) => {
+  const { view, sim } = launch();
+  const map = new FlightScene({} as HTMLCanvasElement, config);
+  map.toggleMapMode();
+  if (preview) {
+    view.toggleBurnPreview();
+    map.toggleBurnPreview();
+  }
+  sim.restart();
+  sim.controls.autopilot = true;
+  let frames = 0, maxCenter = 0, maxLengthError = 0, maxBounds = 0, maxZoom = 0, maxBend = 0;
+  let previousHeight = 0, lastDirection = 0, worstFrame = 0, missing = 0;
+  while (frames < 18_000 && !sim.state.landed && !sim.state.crashed) {
+    sim.update(1 / 60);
+    const state = sim.state;
+    if (state.orbit.stable && !sim.mission.freeFlight) sim.mission.unlockFreeFlight();
+    view.update(state, ++frames / 60);
+    const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
+    const mid = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(state.currentStage), 0)).project(camera);
+    const tip = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(0) * 2, 0)).project(camera);
+    maxCenter = Math.max(maxCenter, Math.hypot(mid.x * 640, mid.y * 360));
+    maxLengthError = Math.max(maxLengthError, Math.abs(Math.hypot(tip.x * 640, tip.y * 360) - 56));
+    map.update(state, frames / 60);
+    if (state.altitude <= 0 || state.landed) continue;
+    const lines = world.children.filter((o): o is OrbitLine => o instanceof OrbitLine && o.visible);
+    if (!lines.length) missing++;
+    for (const line of lines) {
+      const end = line.geometry.getAttribute("instanceEnd");
+      for (let i = 0; i < line.geometry.instanceCount; i++) {
+        maxBounds = Math.max(maxBounds, Math.abs(end.getX(i) - camera.position.x) / camera.right,
+          Math.abs(end.getY(i) - camera.position.y) / camera.top);
+      }
+    }
+    const zoom = previousHeight ? Math.abs(Math.log(camera.top / previousHeight)) : 0;
+    if (zoom > maxZoom) { maxZoom = zoom; worstFrame = frames; }
+    previousHeight = camera.top;
+    const path = lines.at(preview && state.ignited && state.throttle > 0 ? -2 : -1);
+    if (!path) missing++;
+    if (path && state.altitude > 1000) {
+      const end = path.geometry.getAttribute("instanceEnd");
+      const k = Math.min(2, path.geometry.instanceCount - 1);
+      const dx = end.getX(k) - camera.position.x, dy = end.getY(k) - camera.position.y;
+      if (Math.hypot(dx, dy) > 0.001) {
+        const direction = Math.atan2(dy, dx);
+        if (lastDirection) maxBend = Math.max(maxBend, Math.abs(Math.atan2(
+          Math.sin(direction - lastDirection), Math.cos(direction - lastDirection))));
+        lastDirection = direction;
+      }
+    }
+  }
+  console.log({ frames, maxCenter, maxLengthError, maxBounds, maxZoom, worstFrame, maxBend, missing });
+  expect(sim.state.landed).toBe(true);
+  expect(maxCenter).toBeLessThan(0.1);
+  expect(maxLengthError).toBeLessThan(0.05);
+  expect(missing).toBe(0);
+  expect(maxBounds).toBeLessThan(1);
+  expect(maxZoom, `第 ${worstFrame} 帧地图突变`).toBeLessThan(0.05);
+  expect(maxBend).toBeLessThan(0.06);
+  map.dispose();
   view.dispose();
 });
 

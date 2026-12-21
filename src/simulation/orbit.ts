@@ -1,4 +1,5 @@
-import { EARTH, MOON, MOON_SOI_RADIUS, ANGULAR_DAMPING, distanceToMoonSurface, gravityAcceleration, moonPerturbationAcceleration, moonPosition, moonVelocity } from "./physics";
+import { EARTH, MOON, MOON_SOI_RADIUS, ANGULAR_DAMPING, distanceToMoonSurface, gravityAcceleration, moonInfluenceWeight, moonPerturbationAcceleration, moonPosition, moonVelocity } from "./physics";
+import { coastFrame, predictTransfer } from "./transfer";
 import type { FlightState, OrbitalElements, Vector2 } from "./types";
 import { dot, magnitude } from "./vector";
 
@@ -23,10 +24,12 @@ export function predictBallisticTrajectory(
   // 避免轨迹线视觉上穿过月体却不截断的时间错位
   const accelerationAt = (point: Vector2): Vector2 => {
     const gravity = gravityAcceleration(point);
+    // 冻结快照只用于独立的圆锥曲线对照。实飞的滑行预报由 predictTransfer 处理。
     const moon = moonPerturbationAcceleration(point, startTime);
+    const weight = moonInfluenceWeight(distanceToMoonSurface(point, startTime) + MOON.radius);
     return {
-      x: gravity.x + moon.x + sustainedAcceleration.x,
-      y: gravity.y + moon.y + sustainedAcceleration.y
+      x: gravity.x + weight * moon.x + sustainedAcceleration.x,
+      y: gravity.y + weight * moon.y + sustainedAcceleration.y
     };
   };
   let acceleration = accelerationAt(position);
@@ -155,8 +158,7 @@ function sampleConicSegment(
   impactRadius: number,
   crossesBoundary: (point: Vector2) => boolean,
   maxRadius: number,
-  departureTime?: number,
-  lunarTimes?: number[]
+  departureTime?: number
 ): ConicSegment {
   const relX = startPosition.x - center.x;
   const relY = startPosition.y - center.y;
@@ -206,7 +208,7 @@ function sampleConicSegment(
   // 只有能飞到月球影响球的首段地心轨道需要逐点求解交会时间。
   const moving = departureTime !== undefined &&
     semiLatusRectum >= (MOON.orbitRadius - MOON_SOI_RADIUS) * (1 - eccentricity);
-  const epoch = moving || lunarTimes ? (departureTime ?? 0) - timeFromPeriapsis(trueAnomaly0, eccentricity, semiLatusRectum, mu) : 0;
+  const epoch = moving ? (departureTime ?? 0) - timeFromPeriapsis(trueAnomaly0, eccentricity, semiLatusRectum, mu) : 0;
   const timeAt = (f: number) => epoch + timeFromPeriapsis(f, eccentricity, semiLatusRectum, mu);
   const boundary = moving ? (point: Vector2, f: number) => {
     if (magnitude(point) < MOON.orbitRadius - MOON_SOI_RADIUS) return false;
@@ -235,18 +237,15 @@ function sampleConicSegment(
     if (boundary(candidate, anomaly)) {
       const { event } = bisectAnomaly(previousAnomaly, anomaly, boundary);
       const exitPosition = pointAt(event);
-      lunarTimes?.push(timeAt(event));
       points.push(exitPosition);
       return { points, end: "boundary", exitPosition, exitVelocity: velocityAt(event),
         encounterTime: moving ? timeAt(event) : undefined };
     }
     if (belowSurface(candidate)) {
       const { safe } = bisectAnomaly(previousAnomaly, anomaly, belowSurface);
-      lunarTimes?.push(timeAt(safe));
       points.push(pointAt(safe));
       return { points, end: "impact" };
     }
-    lunarTimes?.push(timeAt(anomaly));
     points.push(candidate);
     return undefined;
   };
@@ -303,12 +302,12 @@ export function predictConicTrajectory(
   return predictCoast(initialPosition, initialVelocity, startTime, "snapshot", samples).points;
 }
 
-/** 实飞先按飞行时间找移动的影响球，接着在交会时刻的月心参考系内作图。 */
+/** 分段解析对照：冻结快照或在进入影响球时切换到相遇月心。 */
 export function predictCoast(
   initialPosition: Vector2,
   initialVelocity: Vector2,
   startTime = 0,
-  frame: "snapshot" | "encounter" | "inertial" = "encounter",
+  frame: "snapshot" | "encounter" = "encounter",
   samples = CONIC_SAMPLES
 ): FlightPath {
   let encounterTime: number | undefined;
@@ -339,41 +338,18 @@ export function predictCoast(
   // SFS 式分段：影响球外走地心段，影响球内走相对速度月心段，边界解析换段
   for (let patch = 0; patch < MAX_CONIC_PATCHES; patch += 1) {
     const inside = insideSoi(position);
-    const lunarTimes = inside && frame === "inertial" ? [0] : undefined;
     const segment = inside
       ? sampleConicSegment(
           moonCenter, MOON.mu, position,
           { x: velocity.x - moonVel.x, y: velocity.y - moonVel.y },
           samples, MOON.radius,
-          (point) => !insideSoi(point), Number.POSITIVE_INFINITY, undefined, lunarTimes
+          (point) => !insideSoi(point), Number.POSITIVE_INFINITY
         )
       : sampleConicSegment(
           { x: 0, y: 0 }, EARTH.mu, position, velocity, samples, EARTH.radius,
           insideSoi, CONIC_MAX_RADIUS, frame !== "snapshot" && patch === 0 ? startTime : undefined
         );
     if (segment.end === "radial") return { points: radialFallback() };
-    // 月心二体解使用相对速度。接到地心航线时按每个采样时刻加回月球位移，否则入口会折转几十度。
-    // 飞船进入影响球后逐渐改用随月视角，下降和环月时仍以当前月面为准。
-    if (lunarTimes && segment.end !== "closed") {
-      const distance = Math.hypot(position.x - moonCenter.x, position.y - moonCenter.y);
-      const t = Math.max(0, Math.min(1, 4 * distance / MOON_SOI_RADIUS - 3));
-      const weight = t * t * (3 - 2 * t);
-      if (weight > 0) {
-        const entryTime = encounterTime ?? startTime;
-        for (let i = 1; i < segment.points.length; i++) {
-          const future = moonPosition(entryTime + weight * lunarTimes[i]!);
-          const point = segment.points[i]!;
-          point.x += future.x - moonCenter.x;
-          point.y += future.y - moonCenter.y;
-        }
-        const endTime = entryTime + weight * lunarTimes.at(-1)!;
-        if (segment.end === "impact") encounterTime = endTime;
-        if (segment.end === "boundary") {
-          moonCenter = moonPosition(endTime);
-          moonVel = moonVelocity(endTime);
-        }
-      }
-    }
     // 拼接：后续段首点与上一段边界点重合，跳过重复
     for (let index = points.length === 0 ? 0 : 1; index < segment.points.length; index += 1) {
       points.push(segment.points[index]!);
@@ -394,7 +370,7 @@ export function predictCoast(
 }
 
 /** 接近逃逸时半长轴趋向无穷。沿当前位置向后按半径采样，避免用偏近点角做大数相减。 */
-function departureArc(position: Vector2, velocity: Vector2, orbit: OrbitalElements): Vector2[] {
+function departureArc(position: Vector2, velocity: Vector2, orbit: OrbitalElements, extent: number): Vector2[] {
   const r = magnitude(position);
   const h = position.x * velocity.y - position.y * velocity.x;
   const p = h * h / EARTH.mu;
@@ -404,44 +380,37 @@ function departureArc(position: Vector2, velocity: Vector2, orbit: OrbitalElemen
   const end = EARTH.radius + Math.max(0, orbit.periapsis);
   const points = [position];
   for (let i = 1; i <= 64; i++) {
-    const radius = end + (r - end) * (1 - i / 64) ** 2;
+    const radius = end + (r - end) * (1 - extent * i / 64) ** 2;
     const theta = angle + Math.sign(h) * (anomaly(radius) - start);
     points.push({ x: radius * Math.cos(theta), y: radius * Math.sin(theta) });
   }
   return points;
 }
 
-/** 仅限制远超地月系统的显示范围。保留与边界的交点，避免预测末段随采样间距跳动。 */
-function limitDeparture(path: FlightPath, limit: number): void {
-  const i = path.points.findIndex(p => magnitude(p) > limit);
-  if (i <= 0) return;
-  const a = path.points[i - 1]!, b = path.points[i]!;
-  const d = { x: b.x - a.x, y: b.y - a.y };
-  const u = dot(a, d);
-  const t = (Math.sqrt(u * u + dot(d, d) * (limit * limit - dot(a, a))) - u) / dot(d, d);
-  path.points.length = i;
-  path.points.push({ x: a.x + t * d.x, y: a.y + t * d.y });
-}
-
 /** 两种视角共用的瞬时轨道。反向段是当前圆锥曲线的延长线，与实际航迹分开。 */
 export function mapOrbit(
-  state: Pick<FlightState, "position" | "velocity" | "elapsed" | "orbit">
+  state: Pick<FlightState, "position" | "velocity" | "elapsed" | "orbit">,
+  frame?: ReturnType<typeof coastFrame>
 ): FlightPath & { behind: Vector2[] } {
   const { position, velocity, orbit } = state;
   const { eccentricity: e, semiMajorAxis: a } = orbit;
+  const ap = orbit.apoapsis + EARTH.radius;
+  const pe = orbit.periapsis + EARTH.radius;
   let forward: FlightPath | undefined;
-  if (orbit.periapsis >= 0 || orbit.apoapsis + EARTH.radius >= MOON.orbitRadius - MOON_SOI_RADIUS) {
-    forward = predictCoast(position, velocity, state.elapsed, "inertial");
-    const inLunarFrame = distanceToMoonSurface(position, state.elapsed) + MOON.radius <= MOON_SOI_RADIUS;
-    const openDeparture = orbit.periapsis < 0 || !Number.isFinite(a);
-    if (!inLunarFrame && openDeparture && orbit.apoapsis + EARTH.radius > CONIC_MAX_RADIUS) {
-      limitDeparture(forward, Math.max(CONIC_MAX_RADIUS, magnitude(position) * 1.5));
-      const behind = dot(position, velocity) > 0 ? departureArc(position, velocity, orbit) : [];
+  let extent = 1;
+  if (ap >= MOON.orbitRadius - MOON_SOI_RADIUS && (pe <= MOON.orbitRadius + MOON_SOI_RADIUS || !Number.isFinite(a))) {
+    const reference = frame ?? coastFrame(state);
+    const period = 2 * Math.PI * Math.sqrt(a ** 3 / EARTH.mu);
+    const limit = Math.max(CONIC_MAX_RADIUS, magnitude(position) * 1.5);
+    forward = predictTransfer(state, period, limit, reference);
+    if (reference.follow === 1 || e < 1e-8) return { ...forward, behind: [] };
+    extent = (1 - reference.follow) * Math.min(1, e / 0.12);
+    if (ap > limit) {
+      const behind = dot(position, velocity) > 0 ? departureArc(position, velocity, orbit, extent) : [];
       return { ...forward, behind };
     }
-    if (inLunarFrame || (orbit.periapsis >= 0 && forward.encounterTime === undefined)) {
-      return { ...forward, behind: [] };
-    }
+  } else if (orbit.periapsis >= 0) {
+    return { ...predictCoast(position, velocity, state.elapsed), behind: [] };
   }
 
   // 只采样地表以上的偏近点角区间。低空短弧若按整圈分配采样，往往只能分到两三个点。
@@ -470,7 +439,10 @@ export function mapOrbit(
     appendTo(end);
     return points;
   };
-  return { ...(forward ?? { points: arc(2 * Math.PI - surface) }), behind: arc(surface) };
+  // 有界弹道的反向段越过远地点后仍经过拱点。回到近地点前收短，避免绕满一圈后突然消失。
+  if (orbit.periapsis >= 0) extent *= Math.min(1, (2 * Math.PI - start) / (Math.PI / 2));
+  const behind = arc(start + (surface - start) * extent);
+  return { ...(forward ?? { points: arc(2 * Math.PI - surface) }), behind };
 }
 
 function wrapAngle(angle: number): number {

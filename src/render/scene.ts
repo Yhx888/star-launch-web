@@ -399,6 +399,7 @@ export class FlightScene {
   private viewHeight = 18;
   private cameraCenter = new THREE.Vector2(0, launchCameraCenterY());
   private renderedState?: FlightState;
+  private lastRenderTime = 0;
   private displayedPrediction: THREE.Vector3[] = [];
   mapMode = false;
   burnPreview = false;
@@ -623,7 +624,8 @@ export class FlightScene {
     this.earth.visible = this.moon.visible = !this.mapMode;
     this.earthDisc.material.color.setHex(this.mapMode ? 0x629ef2 : 0x385c6d);
     this.moonDisc.material.color.setHex(this.mapMode ? 0xc9c3b7 : 0xbfb8ae);
-    this.moonDisc.position.set(moonVisual.x, moonVisual.y, -6);
+    // 当前月球遮住其后的地心轨迹。真正的交会点由未来月球轮廓标出。
+    this.moonDisc.position.set(moonVisual.x, moonVisual.y, 0.45);
     this.moon.scale.setScalar(MOON.radius * MAP_SCALE / MOON_VISUAL_RADIUS);
     this.moon.position.set(moonVisual.x, moonVisual.y, -2.5);
     this.stars.material.opacity = this.mapMode ? 0.12 : 0.42;
@@ -685,23 +687,38 @@ export class FlightScene {
       draw(this.incoming, orbit.behind);
       draw(this.burnLine, burn?.points ?? []);
 
-      this.encounter.visible = arrival !== undefined;
+      this.encounter.visible = arrival !== undefined && arrival - state.elapsed > 1;
       if (arrival !== undefined) {
         const future = projectScenePoint(moonPosition(arrival), arrival, true);
         const radius = MOON.radius * MAP_SCALE;
         this.encounter.position.copy(future);
         this.encounter.scale.setScalar(radius);
-        this.displayedPrediction.push(future.clone().addScalar(radius), future.clone().subScalar(radius));
       }
     }
+    const previous = this.renderedState;
+    const delta = THREE.MathUtils.clamp(elapsed - this.lastRenderTime, 0, 0.1);
+    this.lastRenderTime = elapsed;
     this.renderedState = state;
 
     const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
     const aspect = width / Math.max(1, height);
     if (this.mapMode) {
       const minimum = mapViewHeightForPrediction(anchor, this.displayedPrediction, aspect);
-      const mapHeight = fitTrajectoryView(anchor, this.displayedPrediction, width, height, minimum, true).height;
-      this.viewHeight = mapHeight;
+      // 近圆化的最后几秒，轨迹会从短弧迅速展开成整圈。按近地点提前给地球留出位置。
+      const circularizing = THREE.MathUtils.smoothstep(state.orbit.periapsis, -3_200_000, -600_000)
+        * (1 - THREE.MathUtils.smoothstep(state.altitude, 300_000, 1_500_000));
+      const fullOrbit = 4 * EARTH_RADIUS * height / Math.max(1, Math.min(height - 284, width - (width < 1360 ? 556 : 772)));
+      const mapHeight = fitTrajectoryView(anchor, this.displayedPrediction, width, height,
+        Math.max(minimum, fullOrbit * circularizing), true).height;
+      // 交会标志不参与缩放。只平滑镜头，预测点始终来自本帧状态。
+      if (previous && previous.altitude > 0 && state.altitude > 0 && state.elapsed - previous.elapsed < 7) {
+        const factor = Math.exp(2.2 * delta);
+        const next = THREE.MathUtils.clamp(mapHeight, this.viewHeight / factor, this.viewHeight * factor);
+        // 入轨前地表交点快速分开，必要时提前拉远，保持整个弧段可见。
+        this.viewHeight = Math.max(minimum, next);
+      } else {
+        this.viewHeight = mapHeight;
+      }
       this.cameraCenter.set(anchor.x, anchor.y);
       this.rocket.visible = false;
       const arrowScale = mapArrowScale(this.viewHeight);
@@ -710,49 +727,28 @@ export class FlightScene {
       this.mapArrow.rotation.z = state.angle - Math.PI / 2;
       this.mapArrow.visible = true;
     } else {
-      // 相机改变比例，物理空间不变。相同的横向、径向位移在屏幕上应有相同长度。
-      const framing = cameraFraming(state.altitude, magnitude(state.velocity), moonHeight);
-      const h = Math.max(80, state.altitude);
-      const unit = h * MAP_SCALE / visualAltitude(h);
-      const approach = THREE.MathUtils.smoothstep(state.altitude, 220_000, 2_000_000);
-      const moonUnit = Math.min(MOON.radius * MAP_SCALE / MOON_VISUAL_RADIUS,
-        (0.03 + 5 * Math.max(0, moonHeight) * MAP_SCALE) / framing.height);
-      const localUnit = THREE.MathUtils.lerp(unit, moonUnit, approach);
-      const radial = new THREE.Vector2(x, y).normalize();
-      const lunar = new THREE.Vector2(x - moonVisual.x, y - moonVisual.y).normalize();
-      radial.lerp(lunar, moonInfluenceWeight(moonHeight + MOON.radius));
-      const target = new THREE.Vector2(x, y).addScaledVector(radial, -framing.radialOffset * localUnit);
-      // 上升段远地点与实飞高度几乎同比增加，固定边距会把火箭钉在相同的屏幕位置。
-      const turn = THREE.MathUtils.smoothstep(state.altitude, 8_000, 36_000)
-        * (1 - THREE.MathUtils.smoothstep(state.altitude, 55_000, 120_000));
-      const view = fitTrajectoryView(target, this.displayedPrediction, width, height,
-        framing.height * localUnit, false, 70 + height * 0.17 * turn);
-      this.viewHeight = view.height;
-      this.cameraCenter.set(view.center.x, view.center.y);
-      this.launchSite.scale.set(unit, unit, Math.max(0.03, unit));
-      const nominal = Math.max(rocketDisplayScale(state.altitude) * localUnit, this.viewHeight * 0.019);
+      // 火箭视角只看离地距离。弹道、油门、姿态和分级均不能改变局部比例。
+      const lunar = moonHeight < state.altitude;
+      const h = Math.max(0, Math.min(state.altitude, moonHeight));
+      this.viewHeight = (580 + 2.8 * h + 21_000 * -Math.expm1(-h / 8_000)) * MAP_SCALE;
       const center = rocketVisualCenterY(state.currentStage);
       const half = center - stageBottomY(state.currentStage);
-      // 贴地时将喷口放在物理位置。远景缩小模型，不移动弹道锚点。
-      const lift = Math.max(1 - THREE.MathUtils.smoothstep(state.altitude, 0, 750),
-        1 - THREE.MathUtils.smoothstep(moonHeight, 0, 300));
-      const outward = Math.cos(state.angle) * radial.x + Math.sin(state.angle) * radial.y;
-      const gap = Math.min(state.altitude, moonHeight) * MAP_SCALE;
-      const room = Math.abs(outward) > 1e-6 ? gap / Math.abs(outward) : Infinity;
-      const fit = room / (half + 0.7);
-      const scale = THREE.MathUtils.lerp(Math.min(nominal, Math.max(this.viewHeight * 0.011, fit)), nominal, lift);
-      const halfLength = half * scale;
-      // 地月全景下离地间隙可能仅数像素，此时模型作为前景标记，不能被球体深度遮掉。
-      const foreground = lift === 0 && fit < this.viewHeight * 0.011;
-      if (outward > 0 && !foreground) {
-        const clearance = room - halfLength * (1 - lift);
+      const scale = 56 * this.viewHeight / (height * half);
+      const padUnit = 56 * 580 * MAP_SCALE / (height * rocketVisualCenterY(0));
+      this.launchSite.scale.set(padUnit, padUnit, 0.03);
+      const ax = Math.cos(state.angle), ay = Math.sin(state.angle);
+      const normal = new THREE.Vector2(x - (lunar ? moonVisual.x : 0), y - (lunar ? moonVisual.y : 0)).normalize();
+      const outward = ax * normal.x + ay * normal.y;
+      const lift = half * scale * (1 - THREE.MathUtils.smoothstep(h, 0, 300));
+      if (outward > 0) {
+        const clearance = h * MAP_SCALE / outward + lift - half * scale;
         this.flame.scale.y = Math.min(this.flame.scale.y, Math.max(0, clearance) / (2 * FLAME_HALF_HEIGHT * scale));
       }
       this.flame.position.y = flameMountY(STAGE_HEIGHTS, state.currentStage, this.flame.scale.y);
-      const offset = center * scale - halfLength * lift;
-      this.rocket.position.set(x - Math.cos(state.angle) * offset, y - Math.sin(state.angle) * offset, foreground ? 72 : 2.1);
+      // 离架和着陆时一起移动相机与箭体，始终将可见箭身的几何中心放在屏幕正中。
+      this.cameraCenter.set(x + ax * lift, y + ay * lift);
+      this.rocket.position.set(this.cameraCenter.x - ax * center * scale, this.cameraCenter.y - ay * center * scale, 2.1);
       this.rocket.rotation.z = state.angle - Math.PI / 2;
-      // 保留近景深度精度，避免发射台上级段外壳与喷管闪烁。
       this.rocket.scale.set(scale, scale, THREE.MathUtils.clamp(scale, 0.02, 12));
       if (preview) this.cameraCenter.x -= 0.2 * this.viewHeight * aspect;
       this.rocket.visible = true;
@@ -782,14 +778,19 @@ export class FlightScene {
     this.renderedState = undefined;
   }
 
+  private labelVisible(x: number, y: number): boolean {
+    const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
+    const side = width < 1360 ? 278 : 386;
+    return x >= side - 1 && x <= width - side + 1 && y >= 134 && y <= height - 56;
+  }
+
   get encounterMarker(): Vector2 | undefined {
     if (!this.encounter.visible) return;
     const canvas = this.renderer.domElement;
     const scale = canvas.clientHeight / this.viewHeight;
-    return {
-      x: canvas.clientWidth / 2 + (this.encounter.position.x - this.cameraCenter.x) * scale,
-      y: canvas.clientHeight / 2 - (this.encounter.position.y - this.cameraCenter.y - this.encounter.scale.x) * scale
-    };
+    const x = canvas.clientWidth / 2 + (this.encounter.position.x - this.cameraCenter.x) * scale;
+    const y = canvas.clientHeight / 2 - (this.encounter.position.y - this.cameraCenter.y - this.encounter.scale.x) * scale;
+    if (this.labelVisible(x, y)) return { x, y };
   }
 
   mapMarker(key: "ap" | "pe"): (Vector2 & { labelOffset: number }) | undefined {
@@ -800,6 +801,7 @@ export class FlightScene {
     const scale = canvas.clientHeight / this.viewHeight;
     const x = canvas.clientWidth / 2 + (point.x * MAP_SCALE - this.cameraCenter.x) * scale;
     const y = canvas.clientHeight / 2 - (point.y * MAP_SCALE - this.cameraCenter.y) * scale;
+    if (!this.labelVisible(x, y)) return;
     // 锚点保留在真实拱点，仅移动文字，避免飞船经过时把箭身盖住。
     const dx = (point.x - state.position.x) * MAP_SCALE * scale;
     const dy = (state.position.y - point.y) * MAP_SCALE * scale;

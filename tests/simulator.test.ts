@@ -91,6 +91,20 @@ describe("驾驶与固定步进", () => {
     expect(orbitalAngle).toBeCloseTo(0, 1);
   });
 
+  test("手动分级后立即更新阶段，未推进下一帧时也不会提示再次分离", () => {
+    const sim = new FixedStepSimulator(rocketConfig);
+    sim.ignite();
+    for (const [height, phase] of [[35_000, "STAGE_1"], [105_000, "INSERTION"]] as const) {
+      for (let i = 0; i < 2400 && sim.state.altitude < height; i++) sim.update(1 / 60);
+      expect(sim.state.altitude).toBeGreaterThanOrEqual(height);
+      sim.activateStage();
+      expect(sim.mission.phase).toBe(phase);
+      sim.activateStage();
+      expect(sim.state.ignited).toBe(true);
+      expect(sim.mission.phase).toBe(phase);
+    }
+  });
+
   test("分级建议只在对应高度和级段触发", () => {
     expect(shouldStage(0, 34_999)).toBe(false);
     expect(shouldStage(0, 35_000)).toBe(true);

@@ -46,6 +46,7 @@ export class FixedStepSimulator {
       return;
     }
     this.state = separateStage(this.state, this.config);
+    this.mission.update(this.state);
   }
 
   restart(): void {

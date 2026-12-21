@@ -57,12 +57,15 @@ describe("地月系统", () => {
     expect(perturbation.y).toBeCloseTo(0, 9);
   });
 
-  test("月球 SOI 之外摄动为零，绕地椭圆保持纯二体圆锥曲线", () => {
-    const position = { x: 0, y: EARTH.radius + 150_000 };
-    const perturbation = moonPerturbationAcceleration(position, 0);
-
-    expect(perturbation.x).toBe(0);
-    expect(perturbation.y).toBe(0);
+  test("月球影响球以外仍有潮汐加速度，远近两侧方向相反", () => {
+    const time = -MOON.initialAngle / MOON.angularSpeed;
+    for (const x of [EARTH.radius + 150_000, -EARTH.radius - 150_000]) {
+      const expected = MOON.mu * (1 / (MOON.orbitRadius - x) ** 2 - 1 / MOON.orbitRadius ** 2);
+      const a = moonPerturbationAcceleration({ x, y: 0 }, time);
+      expect(a.x).toBeCloseTo(expected, 10);
+      expect(a.y).toBeCloseTo(0, 10);
+      expect(Math.sign(a.x)).toBe(Math.sign(x));
+    }
   });
 
   test("SOI 权重在边界带内连续淡出", () => {
@@ -85,13 +88,13 @@ describe("地月系统", () => {
     expect(total.y).toBeCloseTo(earth.y + moon.y, 12);
   });
 
-  test("月球引力强度足以产生明显弹弓偏折并支撑动力降落", () => {
-    // 缩距地月系下飞掠速度远高于真实地月转移，月球引力需相应调强
+  test("月球引力符合项目规定的标准引力参数和平方反比", () => {
+    expect(MOON.mu).toBe(4.9028e12);
     const surfaceGravity = MOON.mu / (MOON.radius * MOON.radius);
     const atTwoRadii = MOON.mu / ((2 * MOON.radius) ** 2);
 
-    expect(surfaceGravity).toBeGreaterThan(5);
-    expect(atTwoRadii).toBeGreaterThan(1.2);
+    expect(surfaceGravity).toBeCloseTo(1.625, 2);
+    expect(atTwoRadii).toBeCloseTo(surfaceGravity / 4, 10);
   });
 
   test("月面距离在月球表面处为零", () => {

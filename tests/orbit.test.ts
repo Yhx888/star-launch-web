@@ -47,6 +47,49 @@ test("地月转移途中保留飞船后方至近地点的弧线，不能在箭�
   expect(Math.hypot(behind.at(-1)!.x, behind.at(-1)!.y) - EARTH.radius).toBeCloseTo(orbit.periapsis, 2);
 });
 
+test("高弹道滑过远地点时后方整段保留，下降时仍连续延伸到地表或近地点", () => {
+  const position = { x: -16_000_000, y: 0 };
+  for (const vy of [1650, -4000]) {
+    let previous: typeof position | undefined;
+    for (const vx of [-0.1, 0, 0.1]) {
+      const velocity = { x: vx, y: vy };
+      const orbit = orbitalElements({ position, velocity });
+      const { behind } = mapOrbit({ position, velocity, orbit, elapsed: 0 });
+      expect(behind[0]).toEqual(position);
+      const end = behind.at(-1)!;
+      expect(Math.hypot(end.x, end.y)).toBeCloseTo(EARTH.radius + Math.max(0, orbit.periapsis), 2);
+      if (previous) expect(Math.hypot(end.x - previous.x, end.y - previous.y)).toBeLessThan(1500);
+      if (vx > 0) {
+        const max = Math.max(...behind.map(p => Math.hypot(p.x, p.y)));
+        expect(max - EARTH.radius).toBeCloseTo(orbit.apoapsis, 3);
+      }
+      previous = end;
+    }
+  }
+});
+
+test("以 34.98 km/s 掠过月球时连续积分，无参考系折角，接近独立计算的两百秒位置", () => {
+  const position = { x: 7_484_902.909931, y: 18_545_733.446507 };
+  const velocity = { x: 23_483.851679, y: 25_925.067219 };
+  const orbit = orbitalElements({ position, velocity });
+  const { points } = mapOrbit({ position, velocity, orbit, elapsed: 0 });
+  const target = { x: 12_179_729.711669, y: 23_708_549.287593 };
+  let best = Infinity;
+  let turn = 0;
+  let previous: number | undefined;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!, b = points[i]!;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((target.x - a.x) * dx + (target.y - a.y) * dy) / (dx * dx + dy * dy)));
+    best = Math.min(best, Math.hypot(a.x + t * dx - target.x, a.y + t * dy - target.y));
+    const angle = Math.atan2(dy, dx);
+    if (previous !== undefined) turn = Math.max(turn, Math.abs(Math.sin(angle - previous)));
+    previous = angle;
+  }
+  expect(best).toBeLessThan(15);
+  expect(turn).toBeLessThan(0.002);
+});
+
 test("奔月地图统一到地心惯性系，换段前后切向连续且在未来月面终止", () => {
   const position = { x: 2_429_889.914, y: 6_055_389.237 };
   const velocity = { x: 9_075.59869, y: -3_292.0909 };
@@ -54,6 +97,7 @@ test("奔月地图统一到地心惯性系，换段前后切向连续且在未�
   const directions = points.slice(1).map((p, i) => Math.atan2(p.y - points[i]!.y, p.x - points[i]!.x));
   const turns = directions.slice(1).map((d, i) => Math.abs(Math.sin(d - directions[i]!)));
   expect(Math.max(...turns)).toBeLessThan(0.05);
+  expect(encounterTime).toBeCloseTo(10_162, 0);
   expect(distanceToMoonSurface(points.at(-1)!, encounterTime!)).toBeCloseTo(0, 1);
 });
 

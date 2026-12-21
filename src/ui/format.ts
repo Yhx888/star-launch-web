@@ -11,7 +11,8 @@ const PHASE_NAMES: Record<FlightPhase, string> = {
   FREE_FLIGHT: "自由飞行"
 };
 
-export function phaseName(phase: FlightPhase): string {
+export function phaseName(phase: FlightPhase, apoapsis?: number): string {
+  if (apoapsis === Infinity) return "地心逃逸";
   return PHASE_NAMES[phase];
 }
 
