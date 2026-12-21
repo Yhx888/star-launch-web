@@ -49,3 +49,28 @@ test("模拟器在创建时拒绝缺级和无效的物理量，避免带入飞�
     expect(() => new FixedStepSimulator({ ...config, stages })).toThrow(/配置/);
   }
 });
+
+test("从每个自动驾驶相位和分级边界独立回放，结束快照与连续飞行一致", { timeout: 15_000 }, () => {
+  const session = new FlightSession(new FixedStepSimulator(config));
+  const { sim } = session;
+  const mark = () => sim.state.currentStage + "/" + sim.moonAutopilot.phase;
+  const boundaries = [mark()];
+  session.record();
+  session.input("KeyA");
+  for (let i = 0; i < 18_000 && !sim.state.landed; i++) {
+    session.advance(1 / 60);
+    if (mark() === boundaries.at(-1)) continue;
+    const tape = JSON.parse(JSON.stringify(session.stop()));
+    expect(replayFlight(config, tape).snapshot(), boundaries.at(-1)).toEqual(sim.snapshot());
+    boundaries.push(mark());
+    session.record();
+  }
+  expect(boundaries).toEqual([
+    "0/ASCENT", "1/ASCENT", "2/ASCENT", "2/SHUTDOWN", "2/WAIT", "2/ALIGN",
+    "2/TLI", "2/CRUISE", "2/DESCENT", "2/LANDED"
+  ]);
+  session.input("KeyR");
+  const recovery = JSON.parse(JSON.stringify(session.stop()));
+  expect(replayFlight(config, recovery).snapshot()).toEqual(sim.snapshot());
+  expect(sim.state.orbit.stable).toBe(true);
+});
