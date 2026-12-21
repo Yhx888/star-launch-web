@@ -2,6 +2,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import * as THREE from "three";
 import config from "../src/data/rocket.json";
 import { applyKeyAction, nudgeFlightForKey } from "../src/game/controls";
+import { FlightPredictions } from "../src/game/prediction";
+import type { FlightState } from "../src/simulation/types";
 import { FixedStepSimulator } from "../src/game/simulator";
 import { FlightScene, OrbitLine, rocketVisualCenterY } from "../src/render/scene";
 import { mapOrbit, orbitalElements } from "../src/simulation/orbit";
@@ -29,6 +31,11 @@ vi.mock("three", async importOriginal => ({
     dispose() {}
   }
 }));
+
+const forecasts = new FlightPredictions(config);
+function render(view: FlightScene, state: FlightState, time: number) {
+  view.update(forecasts.read(state, view.burnPreview), time);
+}
 
 function launch() {
   vi.stubGlobal("devicePixelRatio", 1);
@@ -77,7 +84,7 @@ test.each(["ArrowRight", "ArrowLeft"])("实飞按住 %s 再反向修正，两种
     to(h);
     if (h === 35_000 || h === 105_000) {
       sim.activateStage();
-      view.update(sim.state, sim.state.elapsed);
+      render(view, sim.state, sim.state.elapsed);
       expect(paths()).toHaveLength(2);
       sim.activateStage();
       hold(key === "ArrowRight" ? "ArrowLeft" : "ArrowRight", 8);
@@ -86,7 +93,7 @@ test.each(["ArrowRight", "ArrowLeft"])("实飞按住 %s 再反向修正，两种
     const orbit = mapOrbit(state);
     for (const map of [false, true]) {
       if (view.mapMode !== map) view.toggleMapMode();
-      view.update(state, state.elapsed);
+      render(view, state, state.elapsed);
       const lines = paths();
       expect(lines, `高度 ${h} 地图 ${map}`).toHaveLength(2);
       const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
@@ -145,7 +152,7 @@ test("全手动方向键和两次分级入轨，收油后两种视角闭合并�
   expect(sim.state.throttle).toBe(0);
   for (const map of [false, true]) {
     if (map) view.toggleMapMode();
-    view.update(sim.state, sim.state.elapsed);
+    render(view, sim.state, sim.state.elapsed);
     const lines = paths();
     expect(lines).toHaveLength(1);
     expect(lines[0]!.at(-1)).toEqual(lines[0]![0]);
@@ -165,7 +172,7 @@ test("月面最后五公里能看清着陆轨迹，贴地时尾焰仍在月面�
   for (const height of [4600, 300, 100, 15]) {
     const position = { x: moon.x, y: moon.y + MOON.radius + height };
     const velocity = { x: v.x + 1, y: v.y - 550 };
-    view.update({
+    render(view, {
       ...sim.state, position, velocity, angle: Math.PI / 2, ignited: true, throttle: 0.75,
       altitude: Math.hypot(position.x, position.y) - EARTH.radius, orbit: orbitalElements({ position, velocity })
     }, 0);
@@ -183,7 +190,7 @@ test("火箭视角固定屏幕中心和可见长度，分级、开关预估、�
   const { sim, view, to, hold } = launch();
   const check = () => {
     const { state } = sim;
-    view.update(state, state.elapsed);
+    render(view, state, state.elapsed);
     const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
     const middle = rocketVisualCenterY(state.currentStage);
     const center = rocket.localToWorld(new THREE.Vector3(0, middle, 0)).project(camera);
@@ -206,7 +213,7 @@ test("火箭视角固定屏幕中心和可见长度，分级、开关预估、�
     view.toggleBurnPreview();
     expect(check()).toEqual(size);
     view.toggleMapMode();
-    view.update(sim.state, 0);
+    render(view, sim.state, 0);
     view.toggleMapMode();
     expect(check()).toEqual(size);
   }
@@ -225,7 +232,7 @@ test("低空转向并开启预估后，主线仍然清晰，箭体和尾焰都�
       hold("ArrowRight", 55);
     }
     to(h);
-    view.update(sim.state, 0);
+    render(view, sim.state, 0);
     const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
     const flame = rocket.children.find(o => o instanceof THREE.Mesh && o.children.length)!;
     const tip = flame.localToWorld(new THREE.Vector3(0, 1.2, 0));
@@ -242,7 +249,7 @@ test("沿地平线入轨点火时，喷口与地表的距离不能截短平行�
   const { sim, view } = launch();
   sim.enterFreeFlight();
   sim.ignite();
-  view.update(sim.state, 0);
+  render(view, sim.state, 0);
   const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
   const flame = rocket.children.find(o => o instanceof THREE.Mesh && o.children.length)!;
   expect(flame.scale.y).toBeCloseTo(1.1);
@@ -254,10 +261,10 @@ test("地图中当前月面遮住背后的轨迹，交会采用抵达时刻，�
   to(2000);
   hold("ArrowRight", 50);
   to(16_000);
-  view.update(sim.state, 0);
+  render(view, sim.state, 0);
   expect(view.mapMarker("ap")).toBeUndefined();
   view.toggleMapMode();
-  view.update(sim.state, 0);
+  render(view, sim.state, 0);
   expect(view.mapMarker("ap")).toBeDefined();
   const moon = world.children.find(o => o instanceof THREE.Mesh && o.geometry.type === "CircleGeometry"
     && Math.abs(o.geometry.parameters.radius - MOON.radius * 1e-5) < 0.001)!;
@@ -275,12 +282,12 @@ test("大幅左转后滑过远地点，文字避开箭身，下降时箭尾不�
   hold("ArrowRight", 30);
   hold("ArrowDown", 120);
   for (let n = 0; n < 3000 && sim.state.prevRadialVel > 0; n++) sim.update(1 / 60);
-  view.update(sim.state, 0);
+  render(view, sim.state, 0);
   const marker = view.mapMarker("ap");
   expect(marker).toBeDefined();
   expect(Math.abs(marker?.labelOffset ?? 0)).toBeGreaterThan(90);
   for (let n = 0; n < 3000 && sim.state.altitude > 9_000; n++) sim.update(1 / 60);
-  view.update(sim.state, 0);
+  render(view, sim.state, 0);
   const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
   const nozzle = rocket.localToWorld(new THREE.Vector3());
   expect(Math.hypot(nozzle.x, nozzle.y)).toBeGreaterThan(EARTH.radius * 1e-5);
@@ -302,7 +309,7 @@ test("三级满推力掠月穿出进近窗口，每帧两条预测线都保持�
   let lastHeading = 0, maxTurn = 0;
   for (let i = 0; i < 720; i++) {
     sim.update(1 / 60);
-    view.update(sim.state, i / 60);
+    render(view, sim.state, i / 60);
     const lines = world.children.filter((o): o is OrbitLine => o instanceof OrbitLine && o.visible);
     expect(lines.length).toBeGreaterThanOrEqual(2);
     for (const line of lines.slice(-2)) {
@@ -343,7 +350,7 @@ test("越过逃逸速度的全景下，箭体和尾焰仍在地球前方可见�
   }
   for (let n = 0; n < 3000 && Number.isFinite(sim.state.orbit.apoapsis); n++) sim.update(1 / 60);
   expect(sim.state.orbit.apoapsis).toBe(Infinity);
-  view.update(sim.state, sim.state.elapsed);
+  render(view, sim.state, sim.state.elapsed);
   const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
   const flame = rocket.children.find(o => o instanceof THREE.Mesh && o.children.length)!;
   expect(flame.scale.y).toBeGreaterThan(0.25);
@@ -363,7 +370,7 @@ test("入轨变焦和开启推力预估不能让轨迹锚点滑向喷口", () =>
   view.toggleBurnPreview();
   for (const orbit of [false, true]) {
     if (orbit) sim.enterFreeFlight();
-    view.update(sim.state, sim.state.elapsed);
+    render(view, sim.state, sim.state.elapsed);
     const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
     const center = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(sim.state.currentStage), 0));
     const start = paths()[0]![0]!;
@@ -388,13 +395,13 @@ test.each([false, true])("发射至着陆每一帧检查火箭中心、箭长、
     sim.update(1 / 60);
     const state = sim.state;
     if (state.orbit.stable && !sim.mission.freeFlight) sim.mission.unlockFreeFlight();
-    view.update(state, ++frames / 60);
+    render(view, state, ++frames / 60);
     const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
     const mid = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(state.currentStage), 0)).project(camera);
     const tip = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(0) * 2, 0)).project(camera);
     maxCenter = Math.max(maxCenter, Math.hypot(mid.x * 640, mid.y * 360));
     maxLengthError = Math.max(maxLengthError, Math.abs(Math.hypot(tip.x * 640, tip.y * 360) - 56));
-    map.update(state, frames / 60);
+    render(map, state, frames / 60);
     if (state.altitude <= 0 || state.landed) continue;
     const lines = world.children.filter((o): o is OrbitLine => o instanceof OrbitLine && o.visible);
     if (!lines.length) missing++;
@@ -439,17 +446,17 @@ test("火箭视角中点火和分级不重画另一条主轨迹，推力预估�
   to(2500);
   hold("ArrowRight", 55);
   to(35_000);
-  view.update(sim.state, 0);
+  render(view, sim.state, 0);
   const primary = paths();
   view.toggleBurnPreview();
-  view.update(sim.state, 1);
+  render(view, sim.state, 1);
   expect(paths()).toHaveLength(3);
   expect(paths().slice(0, 2)).toEqual(primary);
   sim.activateStage();
-  view.update(sim.state, 2);
+  render(view, sim.state, 2);
   expect(paths()).toEqual(primary);
   sim.activateStage();
-  view.update(sim.state, 3);
+  render(view, sim.state, 3);
   expect(paths()).toHaveLength(3);
   expect(paths().slice(0, 2)).toEqual(primary);
   view.dispose();
@@ -461,7 +468,7 @@ test("切换地图和火箭视角不改变预报事件，掠月、撞月与远�
     const state = { ...sim.state, ...s, altitude: Math.hypot(s.position.x, s.position.y) - EARTH.radius };
     for (const map of [false, true]) {
       if (view.mapMode !== map) view.toggleMapMode();
-      view.update(state, 0);
+      render(view, state, 0);
       const path = view.forecast!;
       const text = trajectoryLabel(path.end, state.orbit.apoapsis);
       const label = approachLabel(path.approach!);

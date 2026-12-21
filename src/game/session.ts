@@ -1,4 +1,7 @@
 import type { RocketConfig } from "../simulation/types";
+import { dot, magnitude, normalize } from "../simulation/vector";
+import { burnPreviewSeconds } from "../simulation/flight";
+import { FlightPredictions } from "./prediction";
 import { applyKeyAction, createControlState, nudgeFlightForKey } from "./controls";
 import { FixedStepSimulator } from "./simulator";
 
@@ -12,7 +15,27 @@ interface FlightRecording {
 export class FlightSession {
   private recording?: FlightRecording;
 
-  constructor(readonly sim: FixedStepSimulator) {}
+  private readonly predictions: FlightPredictions;
+
+  constructor(readonly sim: FixedStepSimulator) {
+    this.predictions = new FlightPredictions(sim.config);
+  }
+
+  // 无界面推进和回放无需生成轨迹。只有呈现端请求时才采集本帧读数。
+  frame(preview: boolean) {
+    const { state, mission, controls, moonAutopilot, effectiveTimeScale } = this.sim;
+    return {
+      ...this.predictions.read(state, preview),
+      phase: mission.phase,
+      autopilot: controls.autopilot,
+      pilotPhase: moonAutopilot.phase,
+      wait: controls.autopilot && moonAutopilot.phase === "WAIT" ? moonAutopilot.waitSeconds(state) : undefined,
+      speed: magnitude(state.velocity),
+      verticalSpeed: dot(state.velocity, normalize(state.position)),
+      timeScale: effectiveTimeScale,
+      burnSeconds: burnPreviewSeconds(state.altitude)
+    };
+  }
 
   record(): void {
     this.recording = { initial: this.sim.snapshot(), actions: [] };

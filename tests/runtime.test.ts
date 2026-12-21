@@ -5,6 +5,7 @@ import { EARTH, totalGravityAcceleration } from "../src/simulation/physics";
 import { createInitialFlightState, stepFlight } from "../src/simulation/flight";
 import { FixedStepSimulator } from "../src/game/simulator";
 import { FixedStepClock } from "../src/game/clock";
+import { FlightSession } from "../src/game/session";
 import { controlResponse, createControlState } from "../src/game/controls";
 
 test("不构造轨道或任务也能推进动力学，真空关机时速度变化等于两端引力的均值乘步长", () => {
@@ -82,4 +83,38 @@ test("手动和自动执行器独立于任务积分，操纵响应不改写物�
   expect(automatic.throttle).toBe(0.85);
   expect(state.throttle).toBe(1);
   expect(state.angularVelocity).toBe(0);
+});
+
+test("一份飞行帧同时服务仪表、地图和火箭视角，切换预估只计算新增部分", () => {
+  const session = new FlightSession(new FixedStepSimulator(config));
+  expect(session.frame(true).primary).toBeUndefined();
+  session.input("Space");
+  session.advance(0.1);
+  const coast = session.frame(false);
+  const burn = session.frame(true);
+  expect(coast.state).toBe(burn.state);
+  expect(burn.primary).toBeDefined();
+  expect(burn.primary).toBe(coast.primary);
+  expect(coast.burn).toBeUndefined();
+  expect(burn.burn).toBeDefined();
+  expect(session.frame(false).burn).toBeUndefined();
+  expect(session.frame(true).burn).toBe(burn.burn);
+  expect(burn.speed).toBe(Math.hypot(burn.state.velocity.x, burn.state.velocity.y));
+  expect(burn.verticalSpeed).toBeCloseTo(burn.state.prevRadialVel, 9);
+  session.input("Escape");
+  session.advance(1);
+  expect(session.frame(true).primary).toBe(burn.primary);
+  session.input("Escape");
+  session.input("Space");
+  const separated = session.frame(true);
+  expect(separated.state.elapsed).toBe(coast.state.elapsed);
+  expect(separated.state.currentStage).toBe(1);
+  expect(separated.burn).toBeUndefined();
+  session.input("Space");
+  session.input("ArrowRight");
+  expect(session.frame(true).burn).not.toBe(burn.burn);
+  session.advance(0.1);
+  expect(session.frame(true).primary).not.toBe(coast.primary);
+  session.input("Restart");
+  expect(session.frame(true).primary).toBeUndefined();
 });

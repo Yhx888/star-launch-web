@@ -5,7 +5,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { buildLaunchSite } from "./launchSite";
 import type { FlightState, RocketConfig, Vector2 } from "../simulation/types";
 import { EARTH, MOON, distanceToMoonSurface, moonInfluenceWeight, moonPosition } from "../simulation/physics";
-import { predictFlight } from "../game/prediction";
+import type { SceneFrame } from "../game/prediction";
 import { trajectoryFrame } from "./trajectory";
 import type { Trajectory } from "../simulation/transfer";
 import { magnitude } from "../simulation/vector";
@@ -384,7 +384,7 @@ export class FlightScene {
   mapMode = false;
   burnPreview = false;
 
-  constructor(canvas: HTMLCanvasElement, private readonly config: RocketConfig) {
+  constructor(canvas: HTMLCanvasElement, config: RocketConfig) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.setClearColor(0x101c32, 0);
@@ -596,7 +596,7 @@ export class FlightScene {
     return flame;
   }
 
-  update(state: FlightState, elapsed: number, preview = false): void {
+  update({ state, primary, burn }: SceneFrame, elapsed: number, preview = false): void {
     const anchor = projectScenePoint(state.position, state.elapsed, true);
     const { x, y } = anchor;
     const moonHeight = distanceToMoonSurface(state.position, state.elapsed);
@@ -639,14 +639,12 @@ export class FlightScene {
       }
     }
 
-    // 同一时刻也可能分级、点火或转向，不能仅按仿真时间跳过重算。
-    if (state.landed || state.crashed || state.altitude <= 0) {
+    if (!primary) {
       this.prediction.visible = this.incoming.visible = this.encounter.visible = this.burnLine.visible = false;
       this.apsides = { ap: undefined, pe: undefined };
       this.displayedPrediction = [];
       this.forecast = this.extension = undefined;
-    } else if (state !== this.renderedState) {
-      const { primary, burn } = predictFlight(state, this.config, this.burnPreview);
+    } else if (state !== this.renderedState || this.forecast !== primary || this.burnLine.visible !== !!burn) {
       this.forecast = primary;
       const frame = trajectoryFrame(state);
       const arrival = primary.approach && frame.epoch(primary.approach.sample.elapsed);

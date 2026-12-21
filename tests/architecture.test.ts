@@ -35,3 +35,18 @@ describe("物理层导入边界", () => {
     });
   }
 });
+
+test("渲染层仅消费飞行帧，不触发数值积分和预报", () => {
+  const dir = join(__dirname, "../src/render");
+  for (const name of readdirSync(dir).filter(n => n.endsWith(".ts"))) {
+    const source = readFileSync(join(dir, name), "utf8");
+    expect(source.match(/\b(?:stepFlight|mapOrbit|forecastFlight|predictFlight|advanceMotion|predictTransfer)\s*\(/g), name).toBeNull();
+  }
+});
+
+test("页面装配不读取速度矢量或计算轨迹，HUD 不持有可发指令的模拟器", () => {
+  const main = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
+  expect(main).not.toMatch(/from "\.\/simulation\/(?:physics|flight|vector|orbit)"/);
+  const hud = readFileSync(join(__dirname, "../src/ui/hud.ts"), "utf8");
+  expect(hud).not.toMatch(/FixedStepSimulator|session\.(input|advance)\(/);
+});

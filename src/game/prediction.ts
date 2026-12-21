@@ -34,9 +34,30 @@ export function predictionTiming(
   return { horizon: 300 + blendFactor * 5100, dt: 0.3 + blendFactor * 1.7 };
 }
 
-export function predictFlight(state: FlightState, config: RocketConfig, preview: boolean) {
-  const primary = mapOrbit(state);
-  if (!preview || !state.ignited || state.throttle <= 0) return { primary };
-  const { horizon, dt } = predictionTiming(state);
-  return { primary, burn: forecastFlight(state, config, horizon, dt) };
+export interface SceneFrame {
+  readonly state: FlightState;
+  readonly primary?: ReturnType<typeof mapOrbit>;
+  readonly burn?: ReturnType<typeof forecastFlight>;
+}
+
+/** 只保留本次飞行的最新状态。同一时刻可能分级或转向，不能用 elapsed 作键。 */
+export class FlightPredictions {
+  private base?: SceneFrame;
+  private powered?: SceneFrame;
+
+  constructor(private readonly config: RocketConfig) {}
+
+  read(state: FlightState, preview: boolean): SceneFrame {
+    if (this.base?.state !== state) {
+      const active = !state.landed && !state.crashed && state.altitude > 0;
+      this.base = { state, primary: active ? mapOrbit(state) : undefined };
+      this.powered = undefined;
+    }
+    if (!preview || !this.base.primary || !state.ignited || state.throttle <= 0) return this.base;
+    if (!this.powered) {
+      const { horizon, dt } = predictionTiming(state);
+      this.powered = { ...this.base, burn: forecastFlight(state, this.config, horizon, dt) };
+    }
+    return this.powered;
+  }
 }
