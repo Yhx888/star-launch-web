@@ -128,3 +128,34 @@ test("开启自动驾驶后无需任何手动操作即可完成地月全程", { 
   expect(sim.state.orbit.stable).toBe(true);
   expect(sim.state.throttle).toBe(0);
 });
+
+test("刚错过点火窗口时显示下一次等待，不在低倍率对准状态空转一圈", { timeout: 20_000 }, () => {
+  const sim = new FixedStepSimulator(rocketConfig);
+  sim.enterFreeFlight();
+  sim.state = { ...sim.state, elapsed: 3720 };
+  const wait = sim.moonAutopilot.waitSeconds(sim.state);
+  expect(wait).toBeGreaterThan(90);
+  expect(wait).toBeLessThan(110);
+  sim.controls.autopilot = true;
+  sim.update(1 / 60);
+  expect(sim.moonAutopilot.phase).toBe("WAIT");
+  expect(sim.effectiveTimeScale).toBe(64);
+  for (let i = 1; i < 18_000 && !sim.state.landed && !sim.state.crashed; i++) sim.update(1 / 60);
+  expect(sim.state.landed).toBe(true);
+});
+
+test("奔月点火期间短暂手动修正，重新接管不会掉头圆化，恢复检查点后重新等窗口", { timeout: 20_000 }, () => {
+  const sim = new FixedStepSimulator(rocketConfig);
+  sim.controls.autopilot = true;
+  for (let i = 0; i < 12_000 && sim.state.orbit.apoapsis < 6_000_000; i++) sim.update(1 / 60);
+  expect(sim.moonAutopilot.phase).toBe("TLI");
+  sim.setControls({ ...sim.controls, autopilot: false, turnRight: true });
+  for (let i = 0; i < 6; i++) sim.update(1 / 60);
+  sim.setControls({ ...sim.controls, autopilot: true, turnRight: false });
+  sim.update(1 / 60);
+  expect(sim.moonAutopilot.phase).toBe("TLI");
+  expect(sim.state.throttle).toBeGreaterThan(0.8);
+  sim.recover();
+  expect(sim.moonAutopilot.phase).toBe("WAIT");
+  expect(sim.state.orbit.stable).toBe(true);
+});

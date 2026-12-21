@@ -69,6 +69,7 @@ function wrapAngle(angle: number): number {
 
 const TLI_APOAPSIS_TARGET = MOON.orbitRadius * 0.99 - EARTH.radius;
 const ALIGN_WINDOW = 0.16;
+const BURN_WINDOW = 0.05;
 const WAIT_SCALE = 64;
 
 // 自动驾驶限制油门：留出推力余量让手动驾驶可以飞得更猛，增加可玩性
@@ -88,6 +89,10 @@ export class MoonMissionAutopilot {
       this.phase = "DESCENT";
     } else if (state.orbit.apoapsis >= TLI_APOAPSIS_TARGET && !state.orbit.stable) {
       this.phase = "CRUISE";
+    } else if (this.phase === "TLI" && state.ignited && state.throttle > 0 && state.orbit.periapsis >= MIN_PERIAPSIS
+        && state.altitude - state.orbit.periapsis <= APOAPSIS_COAST_DISTANCE && Math.abs(this.phaseError(state)) <= BURN_WINDOW) {
+      // 短暂接管后仍处于近地点点火窗口。此时偏心率正在增加，重新圆化会抵消已获得的速度。
+      return;
     } else if (state.orbit.stable) {
       this.phase = state.throttle > 0.005 ? "SHUTDOWN" : "WAIT";
     } else {
@@ -102,9 +107,9 @@ export class MoonMissionAutopilot {
       this.phase = state.throttle > 0.005 ? "SHUTDOWN" : "WAIT";
     } else if (this.phase === "SHUTDOWN" && state.throttle <= 0.005) {
       this.phase = "WAIT";
-    } else if (this.phase === "WAIT" && Math.abs(this.phaseError(state)) <= ALIGN_WINDOW) {
+    } else if (this.phase === "WAIT" && this.waitSeconds(state) === 0) {
       this.phase = "ALIGN";
-    } else if (this.phase === "ALIGN" && Math.abs(this.phaseError(state)) <= 0.05) {
+    } else if (this.phase === "ALIGN" && Math.abs(this.phaseError(state)) <= BURN_WINDOW) {
       this.phase = "TLI";
     } else if (this.phase === "TLI" && state.orbit.apoapsis >= TLI_APOAPSIS_TARGET) {
       this.phase = "CRUISE";
@@ -180,10 +185,13 @@ export class MoonMissionAutopilot {
   /** 近圆轨道上按相对角速度估算玩家还需等待的秒数。 */
   waitSeconds(state: FlightState): number {
     const error = this.phaseError(state);
-    if (Math.abs(error) <= ALIGN_WINDOW) return 0;
+    if (Math.abs(error) <= BURN_WINDOW) return 0;
     const { position, velocity } = state;
     const omega = (position.x * velocity.y - position.y * velocity.x) / dot(position, position);
     const rate = MOON.angularSpeed - omega;
+    // 误差正在增大时已经错过本次窗口，等下一圈再降到对准倍率。
+    if (Math.abs(error) <= ALIGN_WINDOW && error * rate < 0) return 0;
+    if (Math.abs(rate) < 1e-12) return Infinity;
     const sweep = (-Math.sign(rate) * error - ALIGN_WINDOW + 2 * Math.PI) % (2 * Math.PI);
     return sweep / (Math.abs(rate) * WAIT_SCALE);
   }
