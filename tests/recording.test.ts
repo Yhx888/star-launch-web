@@ -74,3 +74,21 @@ test("从每个自动驾驶相位和分级边界独立回放，结束快照与�
   expect(replayFlight(config, recovery).snapshot()).toEqual(sim.snapshot());
   expect(sim.state.orbit.stable).toBe(true);
 });
+
+test("回放拒绝无效的接触状态、逆序的检查点以及时钟无法前进的快照", () => {
+  const tape = record();
+  const { initial } = tape;
+  for (const patch of [
+    { elapsed: 1e28 }, { dynamicPressure: -1 }, { acceleration: -1 },
+    { impact: "mars" }, { landed: true, impact: "moon" }, { crashed: true, landed: true },
+    { initialMass: 123_456 }
+  ]) {
+    const corrupted = { ...initial, state: { ...initial.state, ...patch } };
+    expect(() => replayFlight(config, { ...tape, initial: corrupted }), JSON.stringify(patch)).toThrow(/快照/);
+  }
+  for (const patch of [{ crashed: true }, { landed: true }, { elapsed: initial.state.elapsed + 1 }]) {
+    const checkpoint = { ...initial.mission.checkpoint, ...patch };
+    const corrupted = { ...initial, mission: { ...initial.mission, checkpoint } };
+    expect(() => replayFlight(config, { ...tape, initial: corrupted })).toThrow(/快照/);
+  }
+});

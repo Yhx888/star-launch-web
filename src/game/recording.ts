@@ -1,6 +1,8 @@
 import { massForStage } from "../simulation/flight";
 import { orbitalElements } from "../simulation/orbit";
 import { EARTH } from "../simulation/physics";
+import { relativeMotion } from "../simulation/world";
+import { FIXED_DT } from "./clock";
 import { FLIGHT_PHASES, type FlightState, type RocketConfig } from "../simulation/types";
 import { isFlightKey, type FlightKey } from "./controls";
 import { PILOT_PHASES } from "./autopilot";
@@ -29,8 +31,15 @@ function validFlight(state: FlightState, config: RocketConfig): boolean {
     || ![state.position.x, state.position.y, state.velocity.x, state.velocity.y, state.elapsed,
       state.initialMass, state.altitude, state.acceleration, state.dynamicPressure, state.prevRadialVel,
       state.angle, state.angularVelocity, state.throttle].every(Number.isFinite)
-    || state.elapsed < 0 || state.initialMass < state.mass || state.throttle < 0 || state.throttle > 1
+    || state.elapsed < 0 || state.elapsed + FIXED_DT === state.elapsed
+    || state.dynamicPressure < 0 || state.acceleration < 0 || state.throttle < 0 || state.throttle > 1
+    || (state.initialMass !== massForStage(config, 0) &&
+      !(state.currentStage === config.stages.length - 1 && state.initialMass === state.mass))
     || ![state.ignited, state.crashed, state.landed].every(v => typeof v === "boolean")) return false;
+  if (state.crashed || state.impact !== (state.landed ? "moon" : undefined)) return false;
+  const lunar = relativeMotion(state, "moon");
+  if (state.altitude < -1e-5 || lunar.gap < -1e-5) return false;
+  if (state.landed && (state.ignited || state.throttle !== 0 || lunar.gap > 1e-3 || lunar.speed > 1e-5)) return false;
   const height = Math.hypot(state.position.x, state.position.y) - EARTH.radius;
   if (!Number.isFinite(height) || Math.abs(height - state.altitude) > 1e-5) return false;
   const expected = orbitalElements(state);
@@ -46,6 +55,7 @@ function validFlight(state: FlightState, config: RocketConfig): boolean {
 
 function validSnapshot(s: Snapshot, config: RocketConfig): boolean {
   return !!s?.mission && !!s.controls && validFlight(s.state, config) && validFlight(s.mission.checkpoint, config)
+    && !s.mission.checkpoint.landed && s.mission.checkpoint.elapsed <= s.state.elapsed
     && [s.controls.autopilot, s.controls.throttleDown, s.controls.throttleUp, s.controls.turnLeft, s.controls.turnRight,
       s.mission.freeFlight, s.prevAutopilot, s.paused].every(v => typeof v === "boolean")
     && FLIGHT_PHASES.includes(s.previousPhase) && FLIGHT_PHASES.includes(s.mission.phase)

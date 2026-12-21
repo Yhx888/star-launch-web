@@ -1,4 +1,4 @@
-const FIXED_DT = 1 / 120;
+export const FIXED_DT = 1 / 120;
 
 /** 倍率按帧采样，帧中途自动驾驶的变速从下一帧生效。 */
 export class FixedStepClock {

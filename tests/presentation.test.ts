@@ -59,6 +59,26 @@ describe("界面数据", () => {
     expect(loadProgress()).toEqual({ bestOrbit: 140_000, freeFlightUnlocked: true });
   });
 
+  test("旧存档缺解锁标记时，新入轨也能解锁并保留原有更高纪录", () => {
+    const key = "star-launch-progress-v1";
+    localStorage.setItem(key, JSON.stringify({ bestOrbit: 200_000, muted: true }));
+    saveBestOrbit(150_000);
+    expect(loadProgress()).toEqual({ bestOrbit: 200_000, freeFlightUnlocked: true });
+  });
+
+  test("损坏的高度回退到零，短暂读失败不会用默认值覆盖存档", () => {
+    const key = "star-launch-progress-v1";
+    for (const stored of ['{"bestOrbit":-10}', '{"bestOrbit":1e999}', "null", "[", ""]) {
+      localStorage.setItem(key, stored);
+      expect(loadProgress()).toEqual({ bestOrbit: 0, freeFlightUnlocked: false });
+    }
+    const setItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => { throw new Error("读取失败"); }, setItem });
+    expect(loadProgress().freeFlightUnlocked).toBe(false);
+    saveBestOrbit(160_000);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
   test("存档写入不可用时不阻断飞行流程", () => {
     vi.stubGlobal("localStorage", {
       getItem: () => null,
