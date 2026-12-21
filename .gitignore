@@ -1,0 +1,20 @@
+node_modules/
+dist/
+dist-types/
+.vite/
+.gradle/
+**/build/
+*.log
+
+# 旧平台目录（待用户手动删除）
+android/
+core/
+desktop/
+gradle/
+
+# 一次性诊断脚本和输出
+test_output*.txt
+test_*.mjs
+.playwright-cli/
+devserver.log
+preview.log

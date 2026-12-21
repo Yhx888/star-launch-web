@@ -1,0 +1,133 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, phaseName } from "../src/ui/format";
+import { loadProgress, saveBestOrbit } from "../src/game/storage";
+import { flightGuidance } from "../src/ui/guidance";
+import { createInitialFlightState } from "../src/simulation/flight";
+import { MOON, moonPosition, moonVelocity } from "../src/simulation/physics";
+import rocketConfig from "../src/data/rocket.json";
+
+describe("界面数据", () => {
+  test("近地点在地表以下和逃逸时的远地点明确标注", () => {
+    expect(formatApsis(-23_000)).toBe("地表以下");
+    expect(formatApsis(Infinity)).toBe("逃逸");
+    expect(formatApsis(120_000)).toBe("120.0 km");
+  });
+  beforeEach(() => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value)
+    });
+  });
+
+  test("高度和速度使用适合飞行阅读的单位", () => {
+    expect(formatAltitude(850)).toBe("850 m");
+    expect(formatAltitude(125_400)).toBe("125.4 km");
+    expect(formatSpeed(7_812)).toBe("7.81 km/s");
+  });
+
+  test("垂直速度和加速度保留方向及变化量", () => {
+    expect(formatSignedSpeed(18.25)).toBe("+18 m/s");
+    expect(formatSignedSpeed(-4.6)).toBe("-5 m/s");
+    expect(formatSignedSpeed(1_250)).toBe("+1.25 km/s");
+    expect(formatSignedSpeed(-1_250)).toBe("-1.25 km/s");
+    expect(formatAcceleration(6.083)).toBe("6.1 m/s²");
+  });
+
+  test("飞行阶段使用简洁中文名称", () => {
+    expect(phaseName("READY")).toBe("发射准备");
+    expect(phaseName("INSERTION")).toBe("轨道注入");
+    expect(phaseName("FREE_FLIGHT")).toBe("自由飞行");
+  });
+
+  test("只保存更高的最佳轨道且解锁自由飞行", () => {
+    saveBestOrbit(140_000);
+    saveBestOrbit(120_000);
+
+    expect(loadProgress()).toEqual({ bestOrbit: 140_000, freeFlightUnlocked: true });
+  });
+
+  test("存档写入不可用时不阻断飞行流程", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem: () => { throw new Error("存储不可用"); }
+    });
+
+    expect(() => saveBestOrbit(140_000)).not.toThrow();
+  });
+
+  test("发射准备阶段明确说明点火键和自动满推力", () => {
+    const guidance = flightGuidance(createInitialFlightState(rocketConfig), "READY", false);
+
+    expect(guidance.title).toBe("点火升空");
+    expect(guidance.detail).toContain("Space");
+    expect(guidance.detail).toContain("满推力");
+  });
+
+  test("达到分级高度后明确提示玩家执行分离", () => {
+    const state = { ...createInitialFlightState(rocketConfig), altitude: 36_000, ignited: true };
+
+    const guidance = flightGuidance(state, "MAX_Q", false);
+
+    expect(guidance.title).toBe("执行一级分离");
+    expect(guidance.detail).toContain("Space");
+  });
+
+  test("自由飞行不再显示上升阶段指引", () => {
+    const guidance = flightGuidance(createInitialFlightState(rocketConfig), "FREE_FLIGHT", false);
+
+    expect(guidance.title).toBe("自由飞行");
+    expect(guidance.detail).toContain("T");
+  });
+
+  test("分离后优先提示再次点火，区分二级和三级", () => {
+    const base = createInitialFlightState(rocketConfig);
+    const second = flightGuidance({ ...base, currentStage: 1, altitude: 35_100 }, "STAGE_1", false);
+    const third = flightGuidance({ ...base, currentStage: 2, altitude: 105_100 }, "INSERTION", false);
+    expect(second.title).toContain("点燃二级");
+    expect(third.title).toContain("点燃三级");
+    expect(third.detail).toContain("Space");
+  });
+
+  test("自动驾驶告诉玩家下一次分离的高度，近月时显示相对月面的距离与速度", () => {
+    const base = createInitialFlightState(rocketConfig);
+    expect(flightGuidance(base, "ASCENT", true, "ASCENT").detail).toContain("35 km");
+    expect(flightGuidance({ ...base, currentStage: 1 }, "STAGE_1", true, "ASCENT").detail).toContain("105 km");
+    const moon = moonPosition(0);
+    const v = moonVelocity(0);
+    const state = { ...base, position: { x: moon.x + MOON.radius + 80, y: moon.y }, velocity: { x: v.x - 4, y: v.y } };
+    for (const auto of [true, false]) {
+      const guide = flightGuidance(state, "FREE_FLIGHT", auto, "DESCENT");
+      expect(guide.detail).toContain("80 m");
+      expect(guide.detail).toContain("4 m/s");
+    }
+  });
+});
+
+test("地图可通过 M 切换，推力预估由玩家单独开启", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  expect(html).toMatch(/id="map-button"[^>]+aria-keyshortcuts="M"/);
+  expect(html).toMatch(/<button id="burn-legend"[^>]+aria-pressed="false"/);
+});
+
+test("手册说明当前弹道与推力预估，火箭视角也能操作图例", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  expect(html.slice(html.indexOf('id="help-menu"'))).toContain("推力预估");
+  expect(app).not.toMatch(/"map-legend"\)\.hidden\s*=.*scene\.mapMode/);
+});
+
+test("页面声明图标以避免浏览器请求缺失的 favicon.ico", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+
+  expect(html).toMatch(/<link[^>]+rel=["']icon["'][^>]+href=["']data:image\/svg\+xml/);
+});
+
+test("首次进入时发射入口可访问，未解锁的返回轨道按钮保持隐藏", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  expect(html.match(/<section id="launch-gate"[^>]*>/)?.[0]).not.toContain('aria-hidden="true"');
+  expect(html).toMatch(/id="orbit-button"[^>]+hidden/);
+  expect(css).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important/);
+});

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#17202a" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%23e56f51' d='M32 4c10 10 15 23 15 39H17C17 27 22 14 32 4Z'/%3E%3Cpath fill='%23f0e8d5' d='M26 43h12l5 14H21z'/%3E%3Ccircle fill='%23ffd166' cx='32' cy='29' r='6'/%3E%3C/svg%3E" />
+    <title>星辰发射台</title>
+  </head>
+  <body>
+    <main id="game-shell">
+      <canvas id="space-canvas" role="img" aria-label="航天发射三维场景"></canvas>
+      <div id="ap" class="map-marker" hidden></div>
+      <div id="pe" class="map-marker" hidden></div>
+      <div id="encounter" class="map-marker" hidden>预计交会</div>
+      <div id="map-legend" hidden><span>当前弹道</span><button id="burn-legend" aria-pressed="false" hidden></button></div>
+
+      <header class="top-bar">
+        <div class="brand">
+          <span class="brand-mark"></span>
+          <div>
+            <h1>星辰发射台</h1>
+            <p>STELLAR LAUNCH</p>
+          </div>
+        </div>
+        <div class="mission-status" aria-live="polite">
+          <span id="phase-index">01</span>
+          <div>
+            <p id="flight-mode">手动驾驶</p>
+            <strong id="phase-name">发射准备</strong>
+          </div>
+        </div>
+        <div class="mission-progress" aria-hidden="true">
+          <i class="active"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+      </header>
+
+      <aside class="telemetry" aria-label="飞行遥测">
+        <h2>地心参考系</h2>
+        <dl>
+          <div><dt>高度</dt><dd id="altitude">0 m</dd></div>
+          <div><dt>速度</dt><dd id="speed">0 m/s</dd></div>
+          <div><dt>垂直速度</dt><dd id="vertical-speed">0 m/s</dd></div>
+          <div><dt>加速度</dt><dd id="acceleration">0.0 m/s²</dd></div>
+          <div><dt>动压</dt><dd id="dynamic-pressure">0.0 kPa</dd></div>
+          <div><dt>远地点</dt><dd id="apoapsis">--</dd></div>
+          <div><dt>近地点</dt><dd id="periapsis">--</dd></div>
+        </dl>
+      </aside>
+
+      <aside class="stage-stack" aria-label="火箭级段">
+        <span>级段</span>
+        <ol>
+          <li data-stage="2">III</li>
+          <li data-stage="1">II</li>
+          <li data-stage="0" class="active">I</li>
+        </ol>
+      </aside>
+
+      <nav class="tool-rail" aria-label="飞行工具">
+        <button id="stage-button" title="点火或分级" aria-label="点火或分级"><i data-lucide="rocket"></i></button>
+        <button id="autopilot-button" title="自动驾驶" aria-label="切换自动驾驶" aria-pressed="false"><i data-lucide="gauge"></i></button>
+        <button id="pause-button" title="暂停" aria-label="暂停"><i data-lucide="pause"></i></button>
+        <button id="time-button" title="时间倍率" aria-label="切换时间倍率"><i data-lucide="fast-forward"></i><span id="time-value">1×</span></button>
+        <button id="map-button" title="切换地图（M）" aria-label="切换地图模式" aria-keyshortcuts="M" aria-pressed="false" hidden><i data-lucide="orbit"></i><span id="map-mode-label">地图</span></button>
+        <button id="help-button" title="飞行指引" aria-label="打开飞行指引"><i data-lucide="circle-help"></i></button>
+      </nav>
+
+      <section class="control-deck" aria-label="手动控制状态">
+        <div class="direction-pad" aria-hidden="true">
+          <span id="key-up" class="key up">↑</span>
+          <span id="key-left" class="key left">←</span>
+          <span id="key-down" class="key down">↓</span>
+          <span id="key-right" class="key right">→</span>
+        </div>
+        <div class="throttle-gauge">
+          <span>油门</span>
+          <div><i id="throttle-fill"></i></div>
+          <strong id="throttle-value">0%</strong>
+        </div>
+      </section>
+
+      <div id="notice" class="notice" aria-live="polite">等待点火</div>
+
+      <section class="objective-guide" aria-live="polite">
+        <span>下一目标</span>
+        <strong id="guide-title">点火升空</strong>
+        <p id="guide-detail">按 Space 以满推力点火。</p>
+      </section>
+
+      <section id="launch-gate" class="launch-gate">
+        <p class="eyebrow"><i data-lucide="orbit"></i> STELLAR LAUNCH</p>
+        <h2>星辰发射台</h2>
+        <p>驾驶晨星一号，从地球轨道飞向月面。</p>
+        <div class="launch-actions">
+          <button id="enter-button"><i data-lucide="play"></i><span>进入发射台</span></button>
+          <button id="orbit-button" class="secondary-action" hidden><i data-lucide="orbit"></i><span>返回轨道</span></button>
+        </div>
+      </section>
+
+      <section id="pause-menu" class="pause-menu" role="dialog" aria-modal="true" hidden>
+        <p>飞行已暂停</p>
+        <h2>飞行控制</h2>
+        <div>
+          <button id="resume-button"><i data-lucide="play"></i><span>继续</span></button>
+          <button id="recover-button"><i data-lucide="rotate-ccw"></i><span>检查点</span></button>
+          <button id="restart-button"><i data-lucide="refresh-cw"></i><span>重新发射</span></button>
+        </div>
+      </section>
+
+      <section id="help-menu" class="help-menu" role="dialog" aria-modal="true" hidden>
+        <p>飞行手册</p>
+        <h2>按 Space 发射，或按 A 自动登月</h2>
+        <div class="control-guide">
+          <div><kbd>Space</kbd><strong>点火与分级</strong><span>35 km 和 105 km 时各按两次，先分离，再点火。</span></div>
+          <div><kbd>↑ ↓</kbd><strong>调整油门</strong><span>手动点火默认满推力。近地点达到 100 km 后收油。</span></div>
+          <div><kbd>← →</kbd><strong>调整姿态</strong><span>升至 2 km 后向右转。箭头朝向决定推力方向，当前弹道随速度改变。</span></div>
+          <div><kbd>A</kbd><strong>自动驾驶</strong><span>自动点火、分级、入轨和登月。按方向键随时接管。</span></div>
+          <div><kbd>M</kbd> <kbd>T</kbd><strong>轨道地图与时间倍率</strong><span>两种视角都能点「推力预估」查看继续点火的橙线。手动入轨后按 T 调速。</span></div>
+          <div><kbd>R</kbd> <kbd>Esc</kbd><strong>恢复与暂停</strong><span>按 R 回到检查点。按 Esc 暂停或重新发射。</span></div>
+        </div>
+        <button id="close-help-button"><i data-lucide="play"></i><span>返回驾驶</span></button>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,30 @@
+{
+  "name": "晨星一号",
+  "payloadMass": 4000,
+  "stages": [
+    {
+      "name": "曙光助推级",
+      "wetMass": 55000,
+      "thrust": 4000000,
+      "dragCoefficient": 0.3,
+      "referenceArea": 12,
+      "color": "#e56f51"
+    },
+    {
+      "name": "云阶巡航级",
+      "wetMass": 18000,
+      "thrust": 1600000,
+      "dragCoefficient": 0.25,
+      "referenceArea": 7,
+      "color": "#f0e8d5"
+    },
+    {
+      "name": "远望轨道级",
+      "wetMass": 6000,
+      "thrust": 1600000,
+      "dragCoefficient": 0.2,
+      "referenceArea": 4,
+      "color": "#76a6a0"
+    }
+  ]
+}
