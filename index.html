@@ -12,8 +12,13 @@
       <canvas id="space-canvas" role="img" aria-label="航天发射三维场景"></canvas>
       <div id="ap" class="map-marker" hidden></div>
       <div id="pe" class="map-marker" hidden></div>
-      <div id="encounter" class="map-marker" hidden>预计交会</div>
-      <div id="map-legend" hidden><span>当前弹道</span><button id="burn-legend" aria-pressed="false" hidden></button></div>
+      <div id="encounter" class="map-marker" hidden></div>
+      <div id="path-extension" aria-hidden="true" hidden></div>
+      <div id="map-legend" hidden>
+        <span>当前弹道</span>
+        <small id="path-status" hidden></small>
+        <button id="burn-legend" aria-pressed="false" hidden></button>
+      </div>
 
       <header class="top-bar">
         <div class="brand">

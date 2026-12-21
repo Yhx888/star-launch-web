@@ -7,7 +7,7 @@ import { FlightScene } from "./render/scene";
 import { burnPreviewSeconds } from "./simulation/flight";
 import { dot, magnitude, normalize } from "./simulation/vector";
 import type { FlightPhase } from "./simulation/types";
-import { formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, phaseName } from "./ui/format";
+import { approachLabel, formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, phaseName, trajectoryLabel } from "./ui/format";
 import { flightGuidance } from "./ui/guidance";
 import "./styles.css";
 
@@ -120,9 +120,20 @@ function updateInterface(): void {
     label.textContent = key === "ap" ? `远地点 ${ui.apoapsis.textContent}` : `近地点 ${ui.periapsis.textContent}`;
   }
 
+  const forecast = scene.forecast;
+  const status = byId("path-status");
+  status.hidden = !scene.mapMode || !forecast;
+  if (!status.hidden && forecast) status.textContent = trajectoryLabel(forecast.end, state.orbit.apoapsis);
+  const extension = scene.extensionMarker;
+  const arrow = byId("path-extension");
+  arrow.hidden = !extension;
+  if (extension) {
+    arrow.style.transform = `translate(${extension.x}px, ${extension.y}px) rotate(${extension.direction}rad)`;
+  }
   const encounter = scene.encounterMarker;
-  byId("encounter").hidden = !encounter;
-  if (encounter) {
+  byId("encounter").hidden = !encounter || !forecast?.approach;
+  if (encounter && forecast?.approach) {
+    byId("encounter").textContent = approachLabel(forecast.approach);
     byId("encounter").style.left = `${encounter.x}px`;
     byId("encounter").style.top = `${encounter.y}px`;
   }

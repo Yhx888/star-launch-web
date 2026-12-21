@@ -5,9 +5,12 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { buildLaunchSite } from "./launchSite";
 import type { FlightState, RocketConfig, Vector2 } from "../simulation/types";
 import { EARTH, MOON, distanceToMoonSurface, moonInfluenceWeight, moonPosition } from "../simulation/physics";
-import { mapOrbit } from "../simulation/orbit";
-import { forecastFlight } from "../simulation/flight";
-import { dot, magnitude } from "../simulation/vector";
+import { predictFlight } from "../game/prediction";
+import { trajectoryFrame } from "./trajectory";
+import type { Trajectory } from "../simulation/transfer";
+import { magnitude } from "../simulation/vector";
+
+export { predictionTiming } from "../game/prediction";
 
 const EARTH_RADIUS = 63.71;
 const MAP_SCALE = EARTH_RADIUS / EARTH.radius;
@@ -220,31 +223,6 @@ export function closeOrbitLoop(points: readonly Vector2[], maxGapRatio = 0.05): 
   }));
 }
 
-export function predictionTiming(
-  state: Pick<FlightState, "position" | "velocity" | "altitude" | "ignited" | "throttle">
-): { horizon: number; dt: number } {
-  const speedSq = dot(state.velocity, state.velocity);
-  const radius = magnitude(state.position);
-  const energy = 0.5 * speedSq - EARTH.mu / radius;
-  const coasting = !state.ignited || state.throttle <= 0;
-  if (energy < 0 && coasting) {
-    const semiMajorAxis = -EARTH.mu / (2 * energy);
-    const orbitalPeriod = 2 * Math.PI * Math.sqrt(semiMajorAxis ** 3 / EARTH.mu);
-    // 恰好覆盖一圈：多出的弧段会与起点段重叠形成首尾交错
-    return { horizon: orbitalPeriod, dt: orbitalPeriod / 600 };
-  }
-  if (!coasting) {
-    // 推力飞行时用中等预测窗口：低空位移渲染使差异清晰可见
-    const altFactor = THREE.MathUtils.smoothstep(state.altitude, 0, 100_000);
-    return { horizon: 60 + altFactor * 5000, dt: 0.3 + altFactor * 1.5 };
-  }
-  // 滑行但未束缚（energy >= 0）
-  const altFactor = THREE.MathUtils.smoothstep(state.altitude, 0, 100_000);
-  const speedFactor = THREE.MathUtils.smoothstep(Math.sqrt(speedSq), 0, 4000);
-  const blendFactor = Math.max(altFactor, speedFactor);
-  return { horizon: 300 + blendFactor * 5100, dt: 0.3 + blendFactor * 1.7 };
-}
-
 export function cameraFollowFactor(altitude: number): number {
   return THREE.MathUtils.smoothstep(altitude, 6_000, 12_000);
 }
@@ -399,6 +377,8 @@ export class FlightScene {
   private viewHeight = 18;
   private cameraCenter = new THREE.Vector2(0, launchCameraCenterY());
   private renderedState?: FlightState;
+  forecast?: Trajectory;
+  private extension?: { tip: THREE.Vector3; direction: number };
   private lastRenderTime = 0;
   private displayedPrediction: THREE.Vector3[] = [];
   mapMode = false;
@@ -664,13 +644,15 @@ export class FlightScene {
       this.prediction.visible = this.incoming.visible = this.encounter.visible = this.burnLine.visible = false;
       this.apsides = { ap: undefined, pe: undefined };
       this.displayedPrediction = [];
+      this.forecast = this.extension = undefined;
     } else if (state !== this.renderedState) {
-      const orbit = mapOrbit(state);
-      const powered = this.burnPreview && state.ignited && state.throttle > 0;
-      const { horizon, dt } = predictionTiming(state);
-      const burn = powered ? forecastFlight(state, this.config, horizon, dt) : undefined;
-      const arrival = orbit.encounterTime ?? burn?.encounterTime;
-      this.apsides = mapApsides(orbit.points.concat(orbit.behind), state.orbit);
+      const { primary, burn } = predictFlight(state, this.config, this.burnPreview);
+      this.forecast = primary;
+      const frame = trajectoryFrame(state);
+      const arrival = primary.approach && frame.epoch(primary.approach.sample.elapsed);
+      const forward = frame.forward(primary);
+      const behind = frame.backward(primary.behind);
+      this.apsides = mapApsides(forward.concat(behind), state.orbit);
       this.prediction.material.color.setHex(this.mapMode ? 0xabbccd : 0x91f6ed);
       this.prediction.material.opacity = this.mapMode ? 0.7 : 0.96;
       this.incoming.material.color.copy(this.prediction.material.color);
@@ -683,9 +665,14 @@ export class FlightScene {
         line.updatePath(points);
         this.displayedPrediction.push(...points);
       };
-      draw(this.prediction, orbit.points);
-      draw(this.incoming, orbit.behind);
-      draw(this.burnLine, burn?.points ?? []);
+      draw(this.prediction, forward);
+      this.extension = undefined;
+      if (["range", "time", "budget"].includes(primary.end) && this.displayedPrediction.length > 1) {
+        const tip = this.displayedPrediction.at(-1)!, previous = this.displayedPrediction.at(-2)!;
+        this.extension = { tip, direction: Math.atan2(previous.y - tip.y, tip.x - previous.x) };
+      }
+      draw(this.incoming, behind);
+      draw(this.burnLine, burn ? frame.forward(burn) : []);
 
       this.encounter.visible = arrival !== undefined && arrival - state.elapsed > 1;
       if (arrival !== undefined) {
@@ -784,6 +771,18 @@ export class FlightScene {
     return x >= side - 1 && x <= width - side + 1 && y >= 134 && y <= height - 56;
   }
 
+  get extensionMarker() {
+    if (!this.mapMode || !this.extension) return;
+    const { tip, direction } = this.extension;
+    const canvas = this.renderer.domElement;
+    const scale = canvas.clientHeight / this.viewHeight;
+    return {
+      x: canvas.clientWidth / 2 + (tip.x - this.cameraCenter.x) * scale,
+      y: canvas.clientHeight / 2 - (tip.y - this.cameraCenter.y) * scale,
+      direction
+    };
+  }
+
   get encounterMarker(): Vector2 | undefined {
     if (!this.encounter.visible) return;
     const canvas = this.renderer.domElement;
@@ -821,6 +820,7 @@ export class FlightScene {
     writeTrailBuffer(this.trailPoints, this.trailGeometry);
     this.displayedPrediction = [];
     this.renderedState = undefined;
+    this.forecast = this.extension = undefined;
     this.lastStage = 0;
     this.stageMeshes.forEach((stage) => { stage.visible = true; });
     this.mapArrow.visible = false;

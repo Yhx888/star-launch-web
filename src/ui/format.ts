@@ -1,4 +1,5 @@
 import type { FlightPhase } from "../simulation/types";
+import type { LunarApproach, PathEnd } from "../simulation/transfer";
 
 const PHASE_NAMES: Record<FlightPhase, string> = {
   READY: "发射准备",
@@ -42,4 +43,23 @@ export function formatSignedSpeed(value: number): string {
 export function formatAcceleration(value: number): string {
   if (!Number.isFinite(value)) return "--";
   return `${value.toFixed(1)} m/s²`;
+}
+
+export function trajectoryLabel(end: PathEnd, apoapsis: number): string {
+  switch (end) {
+    case "earth-impact": return "落回地表";
+    case "moon-impact": return "抵达月面";
+    case "closed": return "环绕地球";
+    case "range": return apoapsis === Infinity ? "逃逸 · 向外延伸" : "超出范围 · 继续延伸";
+    case "time": return "预报时限 · 继续延伸";
+    case "budget": return "步数上限 · 继续延伸";
+    case "invalid": return "预报异常";
+    case "inactive": return "";
+  }
+}
+
+export function approachLabel(event: LunarApproach): string {
+  if (event.kind === "impact") return "预计触月";
+  const distance = event.altitude >= 10_000 ? Math.round(event.altitude / 1000) + " km" : formatAltitude(event.altitude);
+  return "掠月 · " + distance;
 }

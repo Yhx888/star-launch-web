@@ -5,6 +5,8 @@ import { applyKeyAction, nudgeFlightForKey } from "../src/game/controls";
 import { FixedStepSimulator } from "../src/game/simulator";
 import { FlightScene, OrbitLine, rocketVisualCenterY } from "../src/render/scene";
 import { mapOrbit, orbitalElements } from "../src/simulation/orbit";
+import { returning, escaping, lunarImpact } from "./flight-cases";
+import { approachLabel, trajectoryLabel } from "../src/ui/format";
 import { EARTH, MOON, moonPosition, moonVelocity } from "../src/simulation/physics";
 
 // 只替换显卡入口，实际运行镜头、缓冲区更新、分级和两种视角的投影。
@@ -450,5 +452,30 @@ test("火箭视角中点火和分级不重画另一条主轨迹，推力预估�
   view.update(sim.state, 3);
   expect(paths()).toHaveLength(3);
   expect(paths().slice(0, 2)).toEqual(primary);
+  view.dispose();
+});
+
+test("切换地图和火箭视角不改变预报事件，掠月、撞月与远端延伸分别标示", () => {
+  const { sim, view } = launch();
+  for (const s of [returning, escaping, lunarImpact]) {
+    const state = { ...sim.state, ...s, altitude: Math.hypot(s.position.x, s.position.y) - EARTH.radius };
+    for (const map of [false, true]) {
+      if (view.mapMode !== map) view.toggleMapMode();
+      view.update(state, 0);
+      const path = view.forecast!;
+      const text = trajectoryLabel(path.end, state.orbit.apoapsis);
+      const label = approachLabel(path.approach!);
+      if (s === lunarImpact) {
+        expect(label).toContain("触月");
+        expect(text).toContain("月面");
+      } else {
+        expect(label).toMatch(/掠月.*3[0-9]{3} km/);
+        expect(text).toContain(s === escaping ? "延伸" : "地表");
+      }
+      expect(!!view.extensionMarker).toBe(map && s === escaping);
+    }
+  }
+  expect(trajectoryLabel("time", 12)).toContain("时限");
+  expect(trajectoryLabel("budget", 12)).toContain("步数");
   view.dispose();
 });
