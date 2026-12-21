@@ -60,3 +60,27 @@ test("入口只装配应用，浏览器宿主拥有监听、挂起与释放，�
     expect(host).toContain(event);
   }
 });
+
+test("游戏核心含全部子目录，不按文件豁免浏览器存储或界面模块", () => {
+  const project = join(__dirname, "..");
+  const core = JSON.parse(readFileSync(join(project, "tsconfig.core.json"), "utf8"));
+  expect(core.compilerOptions.lib).toEqual(["ES2022"]);
+  expect(core.compilerOptions.types).toEqual([]);
+  expect(core.exclude ?? []).toEqual([]);
+  for (const area of ["simulation", "game"]) {
+    const dir = join(project, "src", area);
+    for (const file of readdirSync(dir, { recursive: true }).map(String).filter(name => name.endsWith(".ts"))) {
+      const src = readFileSync(join(dir, file), "utf8");
+      expect(src.match(/(?:from|import\()\s*["'](?:three|.*\/(?:platform|ui|render)\/)/g), file).toBeNull();
+      if (area === "simulation") expect(src.match(/from\s*["'].*\/game\//g), file).toBeNull();
+    }
+  }
+});
+
+test("视野计算可独立于 WebGL 和 DOM，场景不再承担动态线段缓冲的实现", () => {
+  const dir = join(__dirname, "../src/render");
+  const scene = readFileSync(join(dir, "scene.ts"), "utf8");
+  expect(scene.match(/class OrbitLine|new LineGeometry|function fitTrajectoryView/g)).toBeNull();
+  const framing = readFileSync(join(dir, "framing.ts"), "utf8");
+  expect(framing.match(/\b(?:window|document|THREE|three)\b/g)).toBeNull();
+});

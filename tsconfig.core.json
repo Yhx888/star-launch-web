@@ -1,6 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "lib": ["ES2022"], "types": [] },
-  "include": ["src/simulation/**/*.ts", "src/game/**/*.ts"],
-  "exclude": ["src/game/storage.ts"]
+  "include": ["src/simulation/**/*.ts", "src/game/**/*.ts"]
 }

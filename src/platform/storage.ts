@@ -1,3 +1,4 @@
+// 只在浏览器边界访问本地进度。回放和单步模拟不读写玩家存档。
 const STORAGE_KEY = "star-launch-progress-v1";
 
 export interface SavedProgress {

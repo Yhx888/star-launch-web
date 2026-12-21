@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, phaseName } from "../src/ui/format";
-import { loadProgress, saveBestOrbit } from "../src/game/storage";
+import { loadProgress, saveBestOrbit } from "../src/platform/storage";
 import { flightGuidance } from "../src/ui/guidance";
 import { createInitialFlightState } from "../src/simulation/flight";
 import { MOON, moonPosition, moonVelocity } from "../src/simulation/physics";

@@ -2,7 +2,7 @@ import { CircleHelp, createIcons, FastForward, Gauge, Orbit, Pause, Play, Refres
 import rocketConfig from "./data/rocket.json";
 import { FlightGame } from "./game/application";
 import { mountBrowser } from "./platform/browser";
-import { loadProgress, saveBestOrbit } from "./game/storage";
+import { loadProgress, saveBestOrbit } from "./platform/storage";
 import { FlightScene } from "./render/scene";
 import { byId } from "./ui/hud";
 import "./styles.css";
