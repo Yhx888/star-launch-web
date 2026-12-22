@@ -35,7 +35,7 @@ function page(hostname = "localhost") {
     cancelAnimationFrame(id: number) { pending.delete(id); }
   });
   const doc = Object.assign(new EventTarget(), { hidden: false });
-  const canvas = new EventTarget();
+  const canvas = Object.assign(new EventTarget(), { ariaBusy: "true" });
   vi.stubGlobal("window", win);
   vi.stubGlobal("document", doc);
   vi.stubGlobal("location", { hostname });
@@ -48,7 +48,7 @@ function page(hostname = "localhost") {
     pending.clear();
     frame!(now);
   }
-  function mount() {
+  function mount(enter = true) {
     const game = new FlightGame(config, false);
     let submitted = 0;
     const scene = {
@@ -59,16 +59,38 @@ function page(hostname = "localhost") {
       }))
     };
     const host = mountBrowser(canvas as HTMLCanvasElement, game, scene as unknown as FlightScene, vi.fn());
-    click("enter-button");
-    click("close-help-button");
+    if (enter) {
+      click("enter-button");
+      click("close-help-button");
+    }
     const debug = Reflect.get(win, "starLaunchDebug") as {
       measure(active: boolean): void; setManual(active: boolean): void; step(n: number): void;
-      stats: { frames: number; maxPathError: number; realTime?: { seconds: number; fps: number; p95: number; max: number; longFrames: number } };
+      stats: { frames: number; maxPathError: number; realTime?: {
+        seconds: number; fps: number; p95: number; max: number; longFrames: number;
+        work: { max: number; overBudget: number };
+        stalls: { gap: number; between?: number; phase: string; priorWork?: number; render: number }[]
+      } };
     };
     return { sim: game.session.sim, scene, host, debug };
   }
   return { win, doc, canvas, pending, key, click, hide, flush, mount };
 }
+
+test("画布首次提交首页场景后才展示入口，后台打开时不会提前就绪", () => {
+  const { canvas, doc, mount, flush, pending } = page();
+  doc.hidden = true;
+  const { host, scene } = mount(false);
+  expect(pending.size).toBe(0);
+  expect(canvas.ariaBusy).toBe("true");
+  doc.hidden = false;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  scene.update.mockImplementationOnce(() => expect(canvas.ariaBusy).toBe("true"));
+  flush(0);
+  expect(scene.update).toHaveBeenCalledWith(expect.anything(), 0, true);
+  expect(canvas.ariaBusy).toBe("false");
+  expect(pending.size).toBe(0);
+  host.dispose();
+});
 
 test("持键时显卡中断、页面隐藏和缓存重叠，恢复前阻断命令，首帧不追赶", () => {
   const { win, doc, canvas, pending, key, click, hide, flush, mount } = page();
@@ -147,6 +169,40 @@ test("撞地自动恢复时控制面板立即清空方向键，待机期间不�
   host.dispose();
 });
 
+
+test("长帧分别保留上一帧工作量、回调空档和本次绘制时间，重测与暂停都切断计时", () => {
+  let now = 100;
+  vi.stubGlobal("performance", { now: () => now });
+  const { mount, key, flush } = page();
+  const { debug, scene, host } = mount();
+  key("Space");
+  flush(100);
+  debug.measure(true);
+  scene.update.mockImplementationOnce(() => { now += 24; });
+  now = 116;
+  flush(116);
+  now = 174;
+  scene.update.mockImplementationOnce(() => { now += 3; });
+  flush(174);
+  const time = debug.stats.realTime!;
+  expect(time.work).toMatchObject({ max: 24, overBudget: 1 });
+  expect(time.stalls).toMatchObject([{ gap: 58, priorWork: 24, between: 34, render: 3, phase: "ASCENT" }]);
+  key("Escape");
+  flush(200);
+  key("Escape");
+  now = 5000;
+  flush(5000);
+  now = 5060;
+  flush(5060);
+  expect(debug.stats.realTime!.stalls[1]?.between).toBeUndefined();
+  debug.measure(true);
+  for (let i=1; i<=50; i++) flush(now += i === 1 ? 300 : 40);
+  expect(debug.stats.realTime!.longFrames).toBe(50);
+  expect(debug.stats.realTime!.stalls.length).toBeLessThanOrEqual(16);
+  expect(debug.stats.realTime!.stalls[0]?.gap).toBeCloseTo(300);
+  expect(debug.stats.realTime!.stalls[0]?.priorWork).toBeUndefined();
+  host.dispose();
+});
 
 test("实时验收只测有效飞行帧，长帧记录未截断的间隔，暂停与人工步进不混入统计", () => {
   const { mount, key, flush } = page();

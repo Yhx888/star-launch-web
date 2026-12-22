@@ -15,13 +15,18 @@ import { EARTH, MOON, moonPosition, moonVelocity } from "../src/simulation/physi
 let world: THREE.Scene;
 let camera: THREE.OrthographicCamera;
 const skyStyle = new Map<string, string>();
+let width = 1280;
+let reads = 0;
+const compile = vi.fn();
 vi.mock("three", async importOriginal => ({
   ...await importOriginal<typeof import("three")>(),
   WebGLRenderer: class {
     shadowMap = {};
+    compile = compile;
     info = { render: { frame: 0, triangles: 1 }, memory: { geometries: 0 } };
     getContext() { return { isContextLost: () => false }; }
-    domElement = { clientWidth: 1280, clientHeight: 720, style: { setProperty() {} },
+    domElement = { get clientWidth() { reads++; return width; }, get clientHeight() { reads++; return 720; },
+      style: { setProperty() {} },
       parentElement: { style: { setProperty: (key: string, value: string) => skyStyle.set(key, value) } } };
     setClearColor() {}
     setSize() {}
@@ -63,7 +68,80 @@ function launch(model?: FlightState["gravityModel"]) {
   return { sim, view, to, hold };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { width = 1280; vi.unstubAllGlobals(); });
+
+test("首帧前已提交月球和预报材质的编译，换视角时不重复预热", () => {
+  compile.mockClear();
+  const { view, sim } = launch();
+  expect(compile).toHaveBeenCalledTimes(1);
+  const scene: THREE.Scene = compile.mock.calls[0]![0];
+  expect(scene.children.some(o => o instanceof THREE.Mesh && o.material.defines?.LUNAR)).toBe(true);
+  expect(scene.children.filter(o => o instanceof OrbitLine)).toHaveLength(3);
+  view.toggleMapMode();
+  render(view, sim.state, 0);
+  expect(compile).toHaveBeenCalledTimes(1);
+  view.dispose();
+});
+
+test("日间火箭视角与全局地图各自同步弹道和推力图例的颜色", () => {
+  const { view, sim, to } = launch();
+  to(3000);
+  view.toggleBurnPreview();
+  render(view, sim.state, 0);
+  expect(skyStyle.get("--path-ink")).toBe("#064863");
+  expect(skyStyle.get("--burn-ink")).toBe("#cf532c");
+  view.toggleMapMode();
+  render(view, sim.state, 0);
+  expect(skyStyle.get("--path-ink")).toBe("#e4f9ed");
+  expect(skyStyle.get("--burn-ink")).toBe("#ffb65c");
+  view.dispose();
+});
+
+test("视口只在尺寸变更时读取，帧内标记、取景和验收复用同一尺寸", () => {
+  const { sim, view } = launch("patched");
+  sim.enterFreeFlight();
+  view.toggleMapMode();
+  reads = 0;
+  render(view, sim.state, 1);
+  view.mapMarker("ap");
+  view.mapMarker("pe");
+  view.inspectFrame(sim.state);
+  expect.soft(reads).toBe(0);
+  width = 1024;
+  view.resize();
+  render(view, sim.state, 2);
+  expect(camera.right / camera.top).toBeCloseTo(1024 / 720);
+  expect(reads).toBe(2);
+  view.dispose();
+});
+
+test("大气只保留内外边界，三级箭体各自合批，细节不增加逐件绘制", () => {
+  const { sim, view } = launch("patched");
+  render(view, sim.state, 0);
+  const air = world.children.find(o => o instanceof THREE.Mesh && o.geometry instanceof THREE.RingGeometry) as THREE.Mesh;
+  expect.soft(air.geometry.index!.count / 3).toBeLessThanOrEqual(8192);
+  const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
+  const stages = rocket.children.filter(o => o instanceof THREE.Group);
+  expect(stages).toHaveLength(3);
+  for (const stage of stages) {
+    expect.soft(stage.children.length).toBeLessThanOrEqual(2);
+  }
+  view.dispose();
+});
+
+test("小于百分之一的微推力不会显示成大尾焰，箭体尺寸不受影响", () => {
+  const { sim, view } = launch("patched");
+  sim.enterFreeFlight();
+  const state = { ...sim.state, ignited: true, throttle: .002 };
+  render(view, state, 0);
+  const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
+  const flame = rocket.children.find(o => o instanceof THREE.Mesh && o.children.length)!;
+  expect(flame.visible).toBe(true);
+  expect(flame.scale.y).toBeGreaterThan(0);
+  expect(flame.scale.y).toBeLessThan(.1);
+  expect(view.inspectFrame(state).lengthError).toBeLessThan(.01);
+  view.dispose();
+});
 
 test("首页单独取景突出发射港，进入驾驶后立即恢复固定箭长和中心", () => {
   const { sim, view } = launch("patched");
@@ -78,6 +156,38 @@ test("首页单独取景突出发射港，进入驾驶后立即恢复固定箭�
   render(view, sim.state, 0);
   expect(view.inspectFrame(sim.state).centerError).toBeLessThan(0.01);
   expect(view.inspectFrame(sim.state).lengthError).toBeLessThan(0.01);
+  view.dispose();
+});
+
+test("发射港的近岸帆船与台基一同缩小，升空后不留下固定大小的船", () => {
+  const { sim, view, to } = launch();
+  const spans: number[] = [];
+  for (const h of [0, 450]) {
+    to(h);
+    render(view, sim.state, sim.state.elapsed);
+    const port = world.children.find(o => o instanceof THREE.Group && o.children.some(c =>
+      c instanceof THREE.Mesh && c.material instanceof THREE.MeshBasicMaterial && c.material.vertexColors))!;
+    const pier = port.localToWorld(new THREE.Vector3(-8.44, -4.48, 0)).project(camera);
+    const edge = new THREE.Box3().setFromObject(port).min.project(camera);
+    expect(edge.x).toBeLessThan(pier.x * 1.7);
+    spans.push(pier.x - edge.x);
+  }
+  expect(spans[1]!).toBeLessThan(spans[0]! * .25);
+  view.dispose();
+});
+
+test("垂直点火时主线和推力线重合，仍能同时辨认两种颜色", () => {
+  const { sim, view, to } = launch();
+  view.toggleBurnPreview();
+  to(450);
+  for (let i = 0; i < 2; i++) {
+    render(view, sim.state, 0);
+    const lines = world.children.filter((o): o is OrbitLine => o instanceof OrbitLine && o.visible);
+    const burn = lines.find(o => o.position.z === .1)!;
+    const main = lines.find(o => o.position.z === .2)!;
+    expect(burn.material.linewidth - main.material.linewidth).toBeGreaterThanOrEqual(2);
+    view.toggleMapMode();
+  }
   view.dispose();
 });
 
@@ -196,6 +306,27 @@ test.each(["patched", "perturbed"] as const)("%s 全手动方向键和两次分�
   sim.recover();
   expect(sim.state.throttle).toBe(0);
   expect(sim.state.orbit.stable).toBe(true);
+  view.dispose();
+});
+
+test("月面接触阴影随真实落点转动，在地图上关闭", () => {
+  const { sim, view } = launch();
+  const moon = moonPosition(0);
+  render(view, sim.state, 0);
+  const disc = world.children.find(o => o instanceof THREE.Mesh && o.material.defines?.LUNAR) as THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
+  for (const angle of [.63, 2.3]) {
+    const x = Math.cos(angle), y = Math.sin(angle);
+    const state = { ...sim.state, position: { x: moon.x + MOON.radius * x, y: moon.y + MOON.radius * y },
+      landed: true, velocity: moonVelocity(0), angle };
+    render(view, state, 0);
+    const lander = disc.material.uniforms.lander!.value as THREE.Vector2;
+    expect(lander.x).toBeCloseTo(x, 8);
+    expect(lander.y).toBeCloseTo(y, 8);
+    view.toggleMapMode();
+    render(view, state, 0);
+    expect(lander.length()).toBeGreaterThan(2);
+    view.toggleMapMode();
+  }
   view.dispose();
 });
 

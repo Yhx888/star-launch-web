@@ -70,7 +70,8 @@ export class FlightScene {
   private readonly earthDisc = planet(EARTH_RADIUS, false);
   private readonly moonDisc = planet(MOON.radius * MAP_SCALE, true);
   private readonly air = new THREE.Mesh(
-    new THREE.RingGeometry(EARTH_RADIUS, EARTH_RADIUS + 3, 2048, 16),
+    // 辉光按像素到球心的距离计算，径向不需要再切十六圈。
+    new THREE.RingGeometry(EARTH_RADIUS, EARTH_RADIUS + 3, 4096, 1),
     new THREE.ShaderMaterial({
       uniforms: { width: { value: 1 }, opacity: { value: 1 } }, depthWrite: false, transparent: true, side: THREE.DoubleSide,
       vertexShader: `varying vec2 p;
@@ -87,11 +88,14 @@ export class FlightScene {
   private disposed = false;
   private lastStage = 0;
   private viewHeight = 18;
+  private width = 1;
+  private height = 1;
   private cameraCenter = new THREE.Vector2(0, launchCameraCenterY());
   private renderedFrame?: SceneFrame;
   get forecast() { return this.renderedFrame?.primary; }
   private extension?: { tip: THREE.Vector3; direction: number };
   private lastRenderTime = 0;
+  private legendTone = -1;
   private readonly displayedPrediction: THREE.Vector3[] = [];
   mapMode = false;
   burnPreview = false;
@@ -135,6 +139,8 @@ export class FlightScene {
     this.prediction.position.z = 0.2;
     this.burnLine.position.z = 0.1;
     this.scene.add(this.incoming, this.prediction, this.burnLine);
+    // 场景完整后一次提交，首次点火和切图时无需再为隐藏的材质创建着色程序。
+    this.renderer.compile(this.scene, this.camera);
     this.resize();
   }
 
@@ -192,71 +198,76 @@ export class FlightScene {
   }
 
   private createRocket(config: RocketConfig): void {
-    let y = 0;
-    const heights = STAGE_HEIGHTS;
-    const graphite = new THREE.MeshStandardMaterial({ color: 0x193950, flatShading: true });
-    const ivory = new THREE.MeshStandardMaterial({ color: 0xfff6da, flatShading: true });
-    const accent = new THREE.MeshStandardMaterial({ color: 0xeb5742, flatShading: true });
-    const brass = new THREE.MeshStandardMaterial({ color: 0xffb959, flatShading: true });
-    const glint = new THREE.MeshBasicMaterial({ color: 0xc3fff8 });
-    config.stages.forEach((stage, index) => {
-      const height = heights[index] ?? 1.5;
-      const radius = 0.56 - index * 0.07;
+    const graphite = 0x193950, ivory = 0xfff6da, accent = 0xe9523e, brass = 0xffb959;
+    const hull = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true });
+    const vertex = new THREE.Vector3(), tone = new THREE.Color();
+    for (const [index, stage] of config.stages.entries()) {
+      const height = STAGE_HEIGHTS[index]!;
+      const radius = .56 - index * .07;
       const group = new THREE.Group();
-      group.position.y = y;
-      const section = (base: number, length: number, bottom: number, top: number, material: THREE.Material) => {
-        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, length, 10), material);
-        mesh.position.y = base + length / 2;
-        group.add(mesh);
+      group.position.y = stageBottomY(index);
+      // 同一级所有零件只做整体刚体运动，生成时合并位置与分色，避免逐帧逐件提交。
+      const positions: number[] = [], colors: number[] = [];
+      const part = (geometry: THREE.BufferGeometry, color: THREE.ColorRepresentation, x: number, y: number, z = 0) => {
+        tone.set(color).multiplyScalar(1.14);
+        const points = geometry.getAttribute("position");
+        const indices = geometry.index;
+        const count = indices ? indices.count : points.count;
+        for (let i = 0; i < count; i++) {
+          vertex.fromBufferAttribute(points, indices ? indices.getX(i) : i);
+          positions.push(vertex.x + x, vertex.y + y, vertex.z + z);
+          colors.push(tone.r, tone.g, tone.b);
+        }
+        geometry.dispose();
       };
-      // 小尺度正交模型在逆光转向时仍需能分辨级间标识。
-      const paint = new THREE.MeshStandardMaterial({
-        color: stage.color, emissive: stage.color, emissiveIntensity: .24, flatShading: true
-      });
-      section(0, 0.25, radius * 0.76, radius * 0.48, graphite);
-      section(0.04, 0.047, radius * 0.74, radius * 0.71, brass);
-      section(0.21, 0.19, radius * 0.73, radius, ivory);
-      section(0.4, height - 0.55, radius, radius, paint);
-      section(height - 0.15, 0.15, radius, radius, index === 1 ? accent : ivory);
-      section(height, STAGE_GAP, radius, radius - 0.06, graphite);
-      section(0.395, .065, radius+.006, radius+.006, index === 0 ? brass : graphite);
-      section(height-.225, .055, radius+.006, radius+.006, graphite);
+      const section = (base: number, length: number, bottom: number, top: number, color: THREE.ColorRepresentation) =>
+        part(new THREE.CylinderGeometry(top, bottom, length, 12), color, 0, base + length / 2);
+      section(0, .25, radius * .76, radius * .48, graphite);
+      section(.04, .047, radius * .74, radius * .71, brass);
+      section(.21, .19, radius * .73, radius, ivory);
+      section(.4, height - .55, radius, radius, stage.color);
+      section(height - .15, .15, radius, radius, index === 1 ? accent : ivory);
+      section(height, STAGE_GAP, radius, radius - .06, graphite);
+      section(.395, .065, radius + .006, radius + .006, index === 0 ? brass : graphite);
+      section(height - .225, .055, radius + .006, radius + .006, graphite);
       if (index === 0) {
-        section(1.78, 0.15, radius + 0.01, radius + 0.01, ivory);
+        section(1.78, .15, radius + .01, radius + .01, ivory);
         for (const side of [-1, 1]) {
-          const fin = new THREE.Mesh(new THREE.ConeGeometry(.31, 1.31, 4), accent);
-          fin.position.set(side * .74, .74, 0);
-          fin.rotation.z = side * .34;
-          group.add(fin);
+          part(new THREE.ConeGeometry(.31, 1.31, 4).rotateZ(side * .34), accent, side * .74, .74);
+          part(new THREE.BoxGeometry(.048, 1.20, .055), brass, side * .397, 1.1, .39);
         }
+        const emblem = new THREE.Shape();
+        for (let i = 0; i < 8; i++) {
+          const a = i * Math.PI / 4;
+          const r = i % 2 ? .079 : .205;
+          const x = r * Math.cos(a), y = r * 1.26 * Math.sin(a);
+          if (i === 0) emblem.moveTo(x, y);
+          else emblem.lineTo(x, y);
+        }
+        part(new THREE.ShapeGeometry(emblem), ivory, 0, 1.15, radius + .01);
       } else if (index === 1) {
-        for (let i=0; i<3; i++) {
-          const vent = new THREE.Mesh(new THREE.BoxGeometry(.31,.061,.025), graphite);
-          vent.position.set(0, .82+i*.145, radius);
-          group.add(vent);
-        }
+        for (let i=0; i<3; i++) part(new THREE.BoxGeometry(.31,.061,.025), graphite, 0, .82+i*.145, radius);
         section(1.53,.095,radius+.01,radius+.01,accent);
-      } else if (index === 2) {
-        const rim = new THREE.Mesh(new THREE.CircleGeometry(0.25, 24), brass);
-        const glass = new THREE.Mesh(new THREE.CircleGeometry(0.196, 24), graphite);
-        const shine = new THREE.Mesh(new THREE.CircleGeometry(.064, 12), glint);
-        shine.position.set(-.066, 1.068, radius+.038);
-        group.add(shine);
-        rim.position.set(0, 1, radius);
-        glass.position.set(0, 1, radius + 0.02);
-        group.add(rim, glass);
+      } else {
+        part(new THREE.CircleGeometry(.264, 24), graphite, 0, 1, radius);
+        part(new THREE.RingGeometry(.197,.244,24), brass, 0, 1, radius+.01);
+        part(new THREE.CircleGeometry(.187,24), 0x164769, 0, 1, radius+.02);
+        part(new THREE.CircleGeometry(.061,12), 0xdcfff7, -.066, 1.068, radius+.038);
+        part(new THREE.RingGeometry(.132,.154,16,1,Math.PI*1.27,1.37), 0x57ccda, 0, 1, radius+.031);
+        const nose = height + STAGE_GAP;
+        part(new THREE.ConeGeometry(.43, 1.25, 12), ivory, 0, nose+.58);
+        part(new THREE.ConeGeometry(.145,.41,12), accent, 0, nose+1);
+        section(nose+.18,.056,.356,.338,brass);
       }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+      geometry.computeVertexNormals();
+      group.add(new THREE.Mesh(geometry, hull));
       this.rocket.add(group);
       this.stageMeshes.push(group);
-      y += height + STAGE_GAP;
-    });
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.43, 1.25, 10), ivory);
-    nose.position.y = y + 0.58;
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(.145,.41,10), accent);
-    cap.position.y = y+1;
-    this.rocket.add(nose, cap);
+    }
   }
-
   private createFlame(): THREE.Mesh {
     const flame = new THREE.Mesh(
       new THREE.ConeGeometry(0.42, 2.4, 7),
@@ -280,8 +291,9 @@ export class FlightScene {
     const moonVisual = projectScenePoint(moonPosition(state.elapsed), state.elapsed, true);
     this.moonDisc.position.set(moonVisual.x, moonVisual.y, 0.45);
     this.flame.visible = state.ignited && state.throttle > 0 && !state.crashed;
-    this.flame.scale.y = 0.35 + state.throttle * (0.75 + Math.sin(elapsed * 36) * 0.08);
-    this.flame.scale.x = 1 - state.currentStage * 0.15;
+    const ignition = Math.min(1, Math.sqrt(state.throttle / .06));
+    this.flame.scale.y = .35 * ignition + state.throttle * (.75 + Math.sin(elapsed * 36) * .08);
+    this.flame.scale.x = (1 - state.currentStage * .15) * (.4 + .6 * ignition);
     const siteOpacity = launchSiteOpacity(state.altitude);
     const sky = this.mapMode ? 0 : 1 - THREE.MathUtils.smoothstep(state.altitude, 0, 58_000);
     const bay = this.mapMode ? 0 : 1 - THREE.MathUtils.smoothstep(state.altitude, 25, 1450);
@@ -322,10 +334,16 @@ export class FlightScene {
       const forward = frame.forward;
       const behind = frame.backward(primary.behind);
       this.apsides = mapApsides(forward.concat(behind), state.orbit);
-      this.prediction.material.color.setHex(this.mapMode ? 0xe4f9ed : 0xa9fff4);
       const bright = THREE.MathUtils.smoothstep(sky, .45, .75);
-      this.prediction.material.color.lerp(daylightPath, bright);
-      this.burnLine.material.color.setHex(0xffb65c).lerp(daylightBurn, bright);
+      const tone = this.mapMode ? 2 : bright;
+      if (tone !== this.legendTone) {
+        this.legendTone = tone;
+        const path = this.prediction.material.color.setHex(this.mapMode ? 0xe4f9ed : 0xa9fff4).lerp(daylightPath, bright);
+        const thrust = this.burnLine.material.color.setHex(0xffb65c).lerp(daylightBurn, bright);
+        shell?.style.setProperty("--path-ink", "#" + path.getHexString());
+        shell?.style.setProperty("--burn-ink", "#" + thrust.getHexString());
+        shell?.style.setProperty("--swatch", bright > .74 ? "#e0eee7" : "#132639");
+      }
       this.prediction.material.opacity = this.mapMode ? 0.9 : 0.97;
       this.incoming.material.color.copy(this.prediction.material.color);
       this.incoming.material.opacity = this.mapMode ? 0.79 : 0.74;
@@ -338,6 +356,13 @@ export class FlightScene {
       }
       this.displayedPrediction.push(...this.incoming.project(behind));
       const powered = burn && frame.follow ? trajectoryFrame(state, burn, frame.follow).forward : burn?.points;
+      // 接近径向飞行时两条线重合，加宽后层露出橙边，中心线仍精确通过预测点。
+      if (powered) {
+        const { position: p, velocity: v } = state;
+        const lateral = Math.abs(p.x * v.y - p.y * v.x) / Math.hypot(p.x, p.y);
+        const radial = 1 - THREE.MathUtils.smoothstep(lateral, 1, 20);
+        this.burnLine.material.linewidth = this.prediction.material.linewidth + 2.2 * radial;
+      }
       this.displayedPrediction.push(...this.burnLine.project(powered ?? []));
 
       this.encounter.visible = arrival !== undefined && arrival - state.elapsed > 1;
@@ -353,8 +378,8 @@ export class FlightScene {
     this.lastRenderTime = elapsed;
     this.renderedFrame = input;
 
-    const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
-    const aspect = width / Math.max(1, height);
+    const { width, height } = this;
+    const aspect = width / height;
     if (this.mapMode) {
       this.viewHeight = mapHeight(state, anchor, this.displayedPrediction, width, height, previous, this.viewHeight, delta);
       this.cameraCenter.set(anchor.x, anchor.y);
@@ -389,7 +414,11 @@ export class FlightScene {
       this.mapArrow.visible = false;
     }
     this.earthDisc.material.uniforms.extent!.value = this.viewHeight / EARTH_RADIUS;
-    this.moonDisc.material.uniforms.extent!.value = this.viewHeight / (MOON.radius * MAP_SCALE);
+    const lunarRadius = MOON.radius * MAP_SCALE;
+    this.moonDisc.material.uniforms.extent!.value = this.viewHeight / lunarRadius;
+    const lander = this.moonDisc.material.uniforms.lander!.value as THREE.Vector2;
+    if (this.mapMode) lander.set(2, 2);
+    else lander.set((x - moonVisual.x) / lunarRadius, (y - moonVisual.y) / lunarRadius);
     this.air.visible = bay < 1 && state.altitude * MAP_SCALE < 2 * this.viewHeight;
     this.air.material.uniforms.width!.value = Math.min(.66, this.viewHeight * .034);
     this.referenceArcs.visible = !this.mapMode && this.viewHeight < 60 && bay === 0;
@@ -399,9 +428,9 @@ export class FlightScene {
 
   resize = (): void => {
     const canvas = this.renderer.domElement;
-    const width = Math.max(1, canvas.clientWidth);
-    const height = Math.max(1, canvas.clientHeight);
-    this.renderer.setSize(width, height, false);
+    this.width = Math.max(1, canvas.clientWidth);
+    this.height = Math.max(1, canvas.clientHeight);
+    this.renderer.setSize(this.width, this.height, false);
     this.updateCameraBounds();
   };
 
@@ -418,7 +447,7 @@ export class FlightScene {
   }
 
   private labelVisible(x: number, y: number): boolean {
-    const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
+    const { width, height } = this;
     const side = width < 1360 ? 278 : 386;
     return x >= side - 1 && x <= width - side + 1 && y >= 134 && y <= height - 56;
   }
@@ -426,32 +455,29 @@ export class FlightScene {
   get extensionMarker() {
     if (!this.mapMode || !this.extension) return;
     const { tip, direction } = this.extension;
-    const canvas = this.renderer.domElement;
-    const scale = canvas.clientHeight / this.viewHeight;
+    const scale = this.height / this.viewHeight;
     return {
-      x: canvas.clientWidth / 2 + (tip.x - this.cameraCenter.x) * scale,
-      y: canvas.clientHeight / 2 - (tip.y - this.cameraCenter.y) * scale,
+      x: this.width / 2 + (tip.x - this.cameraCenter.x) * scale,
+      y: this.height / 2 - (tip.y - this.cameraCenter.y) * scale,
       direction
     };
   }
 
   get encounterMarker(): Vector2 | undefined {
     if (!this.encounter.visible) return;
-    const canvas = this.renderer.domElement;
-    const scale = canvas.clientHeight / this.viewHeight;
-    const x = canvas.clientWidth / 2 + (this.encounter.position.x - this.cameraCenter.x) * scale;
-    const y = canvas.clientHeight / 2 - (this.encounter.position.y - this.cameraCenter.y - this.encounter.scale.x) * scale;
+    const scale = this.height / this.viewHeight;
+    const x = this.width / 2 + (this.encounter.position.x - this.cameraCenter.x) * scale;
+    const y = this.height / 2 - (this.encounter.position.y - this.cameraCenter.y - this.encounter.scale.x) * scale;
     if (this.labelVisible(x, y)) return { x, y };
   }
 
-  mapMarker(key: "ap" | "pe"): (Vector2 & { labelOffset: number }) | undefined {
+  mapMarker(key: "ap" | "pe"): (Vector2 & { labelOffset: number; above: boolean }) | undefined {
     const point = this.apsides[key];
     const state = this.renderedFrame?.state;
     if (!point || !state) return;
-    const canvas = this.renderer.domElement;
-    const scale = canvas.clientHeight / this.viewHeight;
-    const x = canvas.clientWidth / 2 + (point.x * MAP_SCALE - this.cameraCenter.x) * scale;
-    const y = canvas.clientHeight / 2 - (point.y * MAP_SCALE - this.cameraCenter.y) * scale;
+    const scale = this.height / this.viewHeight;
+    const x = this.width / 2 + (point.x * MAP_SCALE - this.cameraCenter.x) * scale;
+    const y = this.height / 2 - (point.y * MAP_SCALE - this.cameraCenter.y) * scale;
     if (!this.labelVisible(x, y)) return;
     // 锚点保留在真实拱点，仅移动文字，避免飞船经过时把箭身盖住。
     const dx = (point.x - state.position.x) * MAP_SCALE * scale;
@@ -459,12 +485,12 @@ export class FlightScene {
     const half = this.mapMode ? 10 : (rocketVisualCenterY(state.currentStage) - stageBottomY(state.currentStage))
       * this.rocket.scale.x * scale;
     const overlap = Math.abs(dx) < 65 + half * Math.abs(Math.cos(state.angle))
-      && Math.abs(dy + (y <= canvas.clientHeight / 2 ? -28 : 28)) < 18 + half * Math.abs(Math.sin(state.angle));
-    const margin = canvas.clientWidth < 1360 ? 320 : 410;
+      && Math.abs(dy + (y <= this.height / 2 ? -28 : 28)) < 18 + half * Math.abs(Math.sin(state.angle));
+    const margin = this.width < 1360 ? 320 : 410;
     const shift = overlap ? Math.sign(dx || 1) * (74 + half * Math.abs(Math.cos(state.angle))) : 0;
     let labelX = x + shift;
-    if (overlap && (labelX < margin || labelX > canvas.clientWidth - margin)) labelX = x - shift;
-    return { x, y, labelOffset: THREE.MathUtils.clamp(labelX, margin, canvas.clientWidth - margin) - x };
+    if (overlap && (labelX < margin || labelX > this.width - margin)) labelX = x - shift;
+    return { x, y, above: y <= this.height / 2, labelOffset: THREE.MathUtils.clamp(labelX, margin, this.width - margin) - x };
   }
 
   resetFlightVisuals(): void {
@@ -479,7 +505,7 @@ export class FlightScene {
   }
 
   private updateCameraBounds(): void {
-    const aspect = this.renderer.domElement.clientWidth / Math.max(1, this.renderer.domElement.clientHeight);
+    const aspect = this.width / this.height;
     const halfHeight = this.viewHeight / 2;
     this.camera.left = -halfHeight * aspect;
     this.camera.right = halfHeight * aspect;
@@ -492,7 +518,7 @@ export class FlightScene {
 
   /** 仅在本机逐帧验收时读取渲染结果，正常绘制不扫描轨迹。 */
   inspectFrame(state: FlightState) {
-    const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
+    const { width, height } = this;
     let centerError = 0, lengthError = 0, mapExtent = 0;
     if (this.mapMode) {
       for (const point of this.displayedPrediction) {

@@ -30,6 +30,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test("显卡初始化失败时入口提供恢复办法，不会一直停在准备中", async () => {
+  const { get } = screen();
+  vi.doMock("lucide", async () => ({
+    ...await vi.importActual<typeof import("lucide")>("lucide"), createIcons: vi.fn()
+  }));
+  vi.doMock("../src/render/scene", () => ({
+    FlightScene: class { constructor() { throw new Error("WebGL 不可用"); } }
+  }));
+  try {
+    await expect(import("../src/main")).rejects.toThrow("WebGL 不可用");
+    expect(get("launch-status").textContent).toContain("WebGL 2");
+    expect(get("launch-status").textContent).toContain("刷新");
+  } finally {
+    vi.doUnmock("lucide");
+    vi.doUnmock("../src/render/scene");
+  }
+});
+
 test("暂停和手册只允许当前菜单获得焦点，返回时恢复键盘操作位置", () => {
   const { shell, get, focused } = screen();
   const update = (mode: Parameters<typeof shell.update>[0]) => shell.update(mode, false, createControlState());

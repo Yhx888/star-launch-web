@@ -28,6 +28,10 @@ export function formatApsis(value: number): string {
   return formatAltitude(value);
 }
 
+export function formatThrottle(value: number): string {
+  return value > 0 && value < .01 ? "<1%" : `${Math.round(value * 100)}%`;
+}
+
 export function formatSpeed(value: number): string {
   if (!Number.isFinite(value)) return "--";
   return value >= 1_000 ? `${(value / 1_000).toFixed(2)} km/s` : `${Math.round(value)} m/s`;

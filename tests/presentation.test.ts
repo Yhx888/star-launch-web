@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, phaseName } from "../src/ui/format";
+import { formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, formatThrottle, phaseName } from "../src/ui/format";
 import { loadProgress, saveBestOrbit } from "../src/platform/storage";
 import { flightGuidance } from "../src/ui/guidance";
 import { createInitialFlightState } from "../src/simulation/flight";
@@ -9,6 +9,9 @@ import rocketConfig from "../src/data/rocket.json";
 import { lunarDeparture } from "./flight-cases";
 
 describe("界面数据", () => {
+  test("微推力与真正的零油门明确区分", () => {
+    expect([0, .002, .0099, .01, .85, 1].map(v => formatThrottle(v))).toEqual(["0%", "<1%", "<1%", "1%", "85%", "100%"]);
+  });
   test("近地点在地表以下和逃逸时的远地点明确标注", () => {
     expect(formatApsis(-23_000)).toBe("地表以下");
     expect(formatApsis(Infinity)).toBe("逃逸");
@@ -132,6 +135,15 @@ describe("界面数据", () => {
     const lunar = { ...leaving, orbit: { ...leaving.orbit, apoapsis: Infinity } };
     expect(manual(lunar, "lunar-closed").title).toContain("环绕月球");
     expect(manual(base, "earth-impact").detail).toContain("地表");
+  });
+
+  test("等待对准时只提示切换到另一种视角", () => {
+    const state = createInitialFlightState(rocketConfig);
+    const guide = (map: boolean) => flightGuidance(state, "FREE_FLIGHT", true, "WAIT", 12.4, undefined, map);
+    expect(guide(false).detail).toContain("查看全局航线");
+    expect(guide(true).detail).toContain("13 秒");
+    expect(guide(true).detail).toContain("返回火箭视角");
+    expect(guide(true).detail).not.toContain("查看全局航线");
   });
 
   test("自动驾驶告诉玩家下一次分离的高度，近月时显示相对月面的距离与速度", () => {

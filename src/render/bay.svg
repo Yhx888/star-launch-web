@@ -65,9 +65,9 @@
   <path fill="#6ab7a8" d="M0 555 154 599 179 616 0 593ZM1473 626l88-52 39-6v18Z"/>
   <path fill="#347681" d="M0 722 111 768 218 803 332 847 401 892 556 956 587 1000H0Z"/>
   <path fill="#559a91" d="M0 719 217 793 326 848 167 823ZM342 851l208 101-124-22Z"/>
-  <path fill="#214c66" d="M0 810 216 877 394 947 548 1000H0ZM1600 731l-186 128-46 57-135 84h367Z"/>
-  <path fill="#396d79" d="M0 812 183 822 231 878 126 858ZM1600 733l-108 139 108-50ZM1600 937l-225 63h159Z"/>
+  <path fill="#214c66" d="M0 810 216 877 394 947 548 1000H0ZM1600 788l-92 133-67 36-89 43h248Z"/>
+  <path fill="#396d79" d="M0 812 183 822 231 878 126 858ZM1600 790l-65 128 65-28ZM1600 937l-176 63h112Z"/>
   <g><use href="#fir" transform="translate(75 801) scale(1.7)"/><use href="#fir" transform="translate(117 821) scale(1.02)"/><use href="#fir" transform="translate(172 849) scale(.79)"/>
     <use href="#fir" transform="translate(313 933) scale(.84)"/><use href="#fir" transform="translate(347 943) scale(1.24)"/>
-    <use href="#fir" transform="translate(1500 871) scale(.98)"/><use href="#fir" transform="translate(1544 843) scale(1.9)"/><use href="#fir" transform="translate(1590 840) scale(.85)"/></g>
+    <use href="#fir" transform="translate(1543 922) scale(.93)"/><use href="#fir" transform="translate(1587 874) scale(1.64)"/></g>
 </svg>

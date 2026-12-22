@@ -22,15 +22,19 @@ const surface = `
     return smoothstep(lo-aa,hi+aa,v);
   }
   #ifdef LUNAR
+  uniform vec2 lander;
   float pit(vec2 q) {
     vec2 cell=floor(q);
     float seed=hash(cell);
-    vec2 uv=fract(q)-.32-.36*vec2(hash(cell+9.),hash(cell-7.));
-    float size=.095+seed*.18;
-    float r=length(uv)/size;
-    float rim=band(.76,.83,r)-band(.97,1.06,r);
-    float slope=(uv.x-uv.y)*.65/size;
-    return (rim*(.38-slope)-(1.-band(.62,.79,r))*(.8-slope))*(.24+.76*seed);
+    vec2 uv=(fract(q)-.33-.34*vec2(hash(cell+9.),hash(cell-7.)))/(.097+seed*.17);
+    // 八面坑壁随岩层错开，背光内坡与向光外脊分开着色。
+    vec2 a=abs(uv+vec2(.32*seed-.16,.09)*uv.yx);
+    float r=max(max(a.x,a.y),.71*(a.x+a.y));
+    float slope=clamp((uv.y-uv.x)*.78,-1.,1.);
+    float ridge=band(.80,.87,r)-band(.94,1.03,r);
+    float wall=band(.48,.55,r)-band(.78,.84,r);
+    float floorShade=1.-band(.49,.56,r);
+    return (.32+.68*seed)*(ridge*(.16+.54*slope)-wall*(.48+.61*slope)-floorShade*(.38+.20*slope));
   }
   #endif
   void main(){
@@ -59,12 +63,26 @@ const surface = `
       if(close>0.){
         vec2 regolith=p*4460.;
         float strata=field(regolith)+.36*field(regolith*2.8)+.2*field(regolith*11.);
-        vec3 stone=mix(vec3(.50,.48,.59),vec3(.81,.708,.64),day);
-        stone+=.075*band(.65,.66,strata)+.056*band(.86,.87,strata)+.04*(strata-.75);
+        vec3 stone=mix(vec3(.43,.43,.57),vec3(.76,.666,.635),day);
+        stone+=vec3(.081,.079,.061)*band(.65,.665,strata)+.058*band(.86,.87,strata)+.068*(strata-.75);
         stone+=.23*pit(regolith*1.82);
         float sampleSize=pixel*4460.;
-        stone+=.15*pit(regolith*6.4)*(1.-smoothstep(.05,.19,sampleSize*6.4));
-        stone+=.084*pit(regolith*20.)*(1.-smoothstep(.05,.19,sampleSize*20.));
+        stone+=.17*pit(regolith*6.4)*(1.-smoothstep(.05,.19,sampleSize*6.4));
+        float fine=1.-smoothstep(.05,.19,sampleSize*20.);
+        if(fine>0.){
+          float rock=field(regolith*37.);
+          stone+=fine*(.095*pit(regolith*20.)+.06*band(.82,.85,rock)-.065*(1.-band(.11,.14,rock)));
+        }
+        // 使用飞船的真实月心方向。地图与高空时不画贴地阴影。
+        float height=max(0.,length(lander)-1.)/extent;
+        if(height<.08){
+          vec2 n=normalize(lander);
+          vec2 offset=(p-n)/extent;
+          vec2 local=vec2(dot(offset,vec2(n.y,-n.x)),dot(offset,n));
+          float foot=length((local+vec2(.004,.003))*vec2(42.,105.));
+          float contact=(1.-smoothstep(.22,1.,foot))*(1.-smoothstep(0.,.08,height));
+          stone=mix(stone,vec3(.22,.19,.32),.76*contact);
+        }
         color=mix(color,stone,close);
       }
       color=mix(color,vec3(.29,.31,.48),.49*(1.-smoothstep(-.55,-.08,sun)));
@@ -81,6 +99,9 @@ const surface = `
       color=mix(color,island,coast);
       vec2 wind=vec2(p.x+sin(p.y*6.+z)*.22,p.y*2.7+p.x*.36+z*.35);
       float cloud=field(wind*4.)+.43*field(wind*9.)+.15*field(wind*19.);
+      // 云底投影与夜岸灯群共用地形取样，缩到全图时灯群先隐去。
+      float cloudBase=band(.87,.93,cloud)-band(.93,.95,cloud);
+      color*=1.-.13*cloudBase;
       color=mix(color,vec3(.94,.96,.85),.63*band(.93,.95,cloud)+.25*band(1.07,1.08,cloud));
       if(nearView>0.){
         vec2 local=p*68.+vec2(.6,2.2)*z;
@@ -106,6 +127,11 @@ const surface = `
         color=mix(color,coastal,nearView);
       }
       color=mix(color*vec3(.4,.63,.81)+vec3(.01,.03,.13),color,smoothstep(-.53,.22,sun));
+      float night=(1.-smoothstep(-.46,-.12,sun))*(1.-nearView)*(1.-smoothstep(.009,.021,pixel));
+      if(night>0.){
+        float towns=band(.77,.84,field(p*125.))*(coast-band(.93,.95,land));
+        color+=vec3(.69,.43,.13)*towns*night*(1.-band(.86,.91,cloud));
+      }
       float rim=1.-smoothstep(0.,min(.033,.09*extent),depth);
       color=mix(color,vec3(.43,.83,.87),atEdge*(.42-.34*nearView));
       color=mix(color,vec3(.93,1.,.87),rim*rim*.75);
@@ -117,7 +143,10 @@ const surface = `
 export function planet(radius: number, lunar: boolean) {
   const material = new THREE.ShaderMaterial({
     defines: lunar ? { LUNAR: 1 } : {},
-    uniforms: { radius: { value: radius }, extent: { value: 1 }, opacity: { value: 1 } },
+    uniforms: {
+      radius: { value: radius }, extent: { value: 1 }, opacity: { value: 1 },
+      lander: { value: new THREE.Vector2(2, 2) }
+    },
     vertexShader: `
       uniform float radius;
       varying vec2 p;

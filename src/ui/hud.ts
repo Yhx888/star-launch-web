@@ -1,7 +1,7 @@
 import type { FlightSession } from "../game/session";
 import type { FlightScene } from "../render/scene";
 import { FLIGHT_PHASES } from "../simulation/types";
-import { approachLabel, formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, phaseName, trajectoryLabel } from "./format";
+import { approachLabel, formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, formatThrottle, phaseName, trajectoryLabel } from "./format";
 import { flightGuidance } from "./guidance";
 
 type Frame = ReturnType<FlightSession["frame"]>;
@@ -50,14 +50,15 @@ export function createHud() {
     write(byId("phase-name"), state.landed ? "月面着陆" : phaseName(phase, state.orbit.apoapsis));
     write(byId("flight-mode"), state.landed ? "任务完成" : autopilot ? "自动驾驶" : "手动驾驶");
     write(byId("phase-index"), String(phaseIndex).padStart(2, "0"));
-    byId("throttle-fill").style.width = `${state.throttle * 100}%`;
-    write(byId("throttle-value"), `${Math.round(state.throttle * 100)}%`);
+    byId("throttle-fill").style.transform = `scaleX(${state.throttle})`;
+    write(byId("throttle-value"), formatThrottle(state.throttle));
     write(byId("time-value"), `${frame.timeScale}×`);
     for (const button of buttons) {
       if (button.disabled !== state.landed) button.disabled = state.landed;
     }
     pressed(byId("autopilot-button"), autopilot);
-    const guidance = flightGuidance(state, phase, autopilot, pilotPhase, wait, forecast?.end);
+    const guidance = flightGuidance(state, phase, autopilot, pilotPhase, wait, forecast?.end, overlay.mapMode);
+    write(byId("guide-caption"), state.landed ? "着陆报告" : "下一目标");
     write(byId("guide-title"), guidance.title);
     write(byId("guide-detail"), guidance.detail);
     hide(byId("map-legend"), !forecast);
@@ -73,9 +74,8 @@ export function createHud() {
       hide(label, !marker);
       if (!marker) continue;
       label.style.setProperty("--label-offset", `${marker.labelOffset}px`);
-      label.style.left = `${marker.x}px`;
-      label.style.top = `${marker.y}px`;
-      label.classList.toggle("above", marker.y <= innerHeight / 2);
+      label.style.translate = `${marker.x}px ${marker.y}px`;
+      label.classList.toggle("above", marker.above);
       write(label, key === "ap" ? `远地点 ${ap}` : `近地点 ${pe}`);
     }
 
@@ -90,8 +90,7 @@ export function createHud() {
     hide(encounterLabel, !encounter || !forecast?.approach);
     if (encounter && forecast?.approach) {
       write(encounterLabel, approachLabel(forecast.approach));
-      encounterLabel.style.left = `${encounter.x}px`;
-      encounterLabel.style.top = `${encounter.y}px`;
+      encounterLabel.style.translate = `${encounter.x}px ${encounter.y}px`;
     }
 
     progress.forEach((item, index) => item.classList.toggle("active", index < phaseIndex));

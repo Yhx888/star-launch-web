@@ -33,7 +33,9 @@ export function buildLaunchSite(site: THREE.Group, materials: THREE.Material[]):
   };
   const tree = (x: number, y: number, h: number) => {
     const w = h * 0.16;
-    face(0x416d79, x-w*.45,y, x+w*.45,y, x+h*.83,y+h*.42, x+h*.71,y+h*.44);
+    // 树影沿台面向内收，避免投到平台外的天空。
+    const shade = x > 0 ? -w : w;
+    face(0x779080, x-w*.45,y, x+w*.45,y, x+shade*1.68,y-.12, x+shade*1.4,y-.18);
     line(ink,x,y,x,y+h*.27,w*.35);
     face(0x246577,x,y+h*.15,x-w,y+h*.28,x-w*.7,y+h*.66,x,y+h);
     face(0x1a4d65,x,y+h*.15,x+w,y+h*.28,x+w*.7,y+h*.66,x,y+h);
@@ -41,11 +43,18 @@ export function buildLaunchSite(site: THREE.Group, materials: THREE.Material[]):
   };
   const base = (x: number, y: number, r: number, h: number) => {
     disc(0x68c5ba, x, y-h, r*1.31, r*.58);
+    // 打散的倒影紧贴水线，不随屏幕滚动。
+    for (let i=0; i<8; i++) {
+      const l = r*(.41+.054*(i%3)-.047*i);
+      const u = x + Math.sin(i*5.38)*r*.15, v = y-h-r*(.49+.056*i);
+      line(i%3===2 ? 0x86ccc0 : 0x367f8b,u-l,v,u+l*.74,v,.018*r);
+    }
     for (let i=0; i<5; i++) {
       const a = x+r*(i*.22-.74), b = y-h-r*(.58+i*.052);
       line(i%2 ? 0x95ddc3 : 0x429a9c,a,b,a+r*(1.03-i*.156),b,.042);
     }
     disc(0x37979b, x, y-h, r*1.18, r*.53);
+    disc(0x27667a, x, y-h, r*1.05, r*.478);
     block(x,y-.35,r*.96,h-.35,steel,0x34798b,0x235875);
     for (const side of [-1, 1]) for(let i=1;i<9;i++){
       const u = r*i/9;
@@ -71,6 +80,8 @@ export function buildLaunchSite(site: THREE.Group, materials: THREE.Material[]):
           a+side*w*v,arch(v), a+side*w*u,arch(u));
         line(side<0 ? dusk : 0xb3717b,a+side*w*u,arch(u),a+side*w*v,arch(v),.095);
       }
+      disc(0x69b6ae,b,t-dy-height-.1,.71,.245);
+      disc(0x30697b,b,t-dy-height-.1,.52,.19);
       block(b,t-dy,.29,height,cream,0xf6bf95,0x925c74);
       block(b,t-dy-height+.45,.38,.51,steel,dusk,ink);
       line(gold,a,t-.09,b,t-dy-.09,.063);
@@ -81,17 +92,40 @@ export function buildLaunchSite(site: THREE.Group, materials: THREE.Material[]):
     }
   };
 
-  // 海面从远处的碧绿过渡至深水。断续的亮线与台基、水位同向。
-  for(let i=0;i<110;i++){
-    const x= Math.sin(i*827.34)*19, y= -3.2-(i*31%107)*.09;
+  // 帆船和倒影与码头同一尺度，离架后同步远去。
+  const sail = (x: number, y: number, s: number) => {
+    line(cream,x-2.6*s,y-.16*s,x+.85*s,y-.04*s,.052*s);
+    for (let i=0; i<5; i++) {
+      const w=(.66-.11*i)*s, v=y-(.21+i*.125)*s;
+      line(i%2 ? 0xa2ddc6 : 0x467e8a,x-w,v,x+w*.8,v,.088*s);
+    }
+    face(ink,x-s,y+.19*s,x+s,y+.22*s,x+.52*s,y,x-.52*s,y);
+    line(coral,x-s,y+.2*s,x+s,y+.23*s,.066*s);
+    line(ink,x-.1*s,y+.18*s,x-.1*s,y+1.91*s,.052*s);
+    face(coral,x-.1*s,y+1.91*s,x-.1*s,y+1.7*s,x-.61*s,y+1.75*s);
+    face(light,x-.2*s,y+1.67*s,x-.86*s,y+.34*s,x-.2*s,y+.32*s);
+    face(cream,x,y+1.49*s,x+.79*s,y+.32*s,x,y+.32*s);
+    face(0xf6b981,x,y+1.49*s,x+.24*s,y+.32*s,x,y+.32*s);
+  };
+  sail(-18.4,-5.98,.88);
+  sail(-14.16,-3.64,.47);
+  sail(14.5,-2.69,.39);
+  for(let i=0;i<71;i++){
+    const y= -3.2-(i*31%107)*.09;
+    const x= Math.sin(i*827.34)*(14+y*.71);
     line(i%4 ? 0xafe5cd : 0xffecbb,x,y,x+.15+(i%9)*.109,y,.025+(i%3)*.014);
   }
   base(0,-.55,5.1,5.5);
   block(0,-.49,4.9,.12,0xe7d0ae,cream,0xc89c8b);
-  for (const x of [2.45,3.1,3.7,4.16]) tree(x,-.23,2.45-(x-2.45)*.83);
+  face(0xb9928c,-.4,-.56,.31,-.95,3.33,.28,2.97,.36);
+  for (const x of [2.45,3.1,3.7,4.16]) tree(x,-.39,2.45-(x-2.45)*.83);
+  for(let i=6;i<12;i++){
+    const x= .32+i*.34, y=-2.49+x*.46;
+    line(steel,x,y,x,y+.28,.049);
+    if(i<11) line(rose,x,y+.29,x+.34,y+.446,.051);
+  }
   for(let i=0;i<3;i++) tree(-4.2+i*.61,-.6,1.24+i*.36);
-  // 火箭投影、隔热台和环形警戒线。
-  face(0xb9928c,-.4,-.56,.31,-.95,3.67,.71,3.12,.95);
+  // 隔热台和环形警戒线。
   block(0,-.21,2.7,.38,light,0xf6ae7d,rose);
   block(0,-.16,2.25,.08,dusk,ink,ink);
   disc(gold,0,-.1,1.5,.65);

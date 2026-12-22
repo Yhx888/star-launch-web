@@ -11,7 +11,7 @@
     <main id="game-shell">
       <div class="daylight" aria-hidden="true"></div>
       <div class="coast" aria-hidden="true"></div>
-      <canvas id="space-canvas" role="img" aria-label="航天发射三维场景"></canvas>
+      <canvas id="space-canvas" role="img" aria-label="航天发射三维场景" aria-busy="true"></canvas>
       <div id="ap" class="map-marker" hidden></div>
       <div id="pe" class="map-marker" hidden></div>
       <div id="encounter" class="map-marker" hidden></div>
@@ -90,7 +90,7 @@
       <div id="notice" class="notice" aria-live="polite">等待点火</div>
 
       <section class="objective-guide" aria-live="polite">
-        <span>下一目标</span>
+        <span id="guide-caption">下一目标</span>
         <strong id="guide-title">点火升空</strong>
         <p id="guide-detail">按 Space 以满推力点火。</p>
       </section>
@@ -103,6 +103,7 @@
           <path d="m75 16 5 20 12 5-12 5-5 20-5-20-12-5 12-5Z" fill="currentColor"/>
           <circle cx="112" cy="16" r="4" fill="#df6852" stroke="none"/>
         </svg>
+        <span id="launch-status" role="status">正在准备发射台</span>
         <p class="eyebrow">STELLAR LAUNCH</p>
         <h2>星辰发射台</h2>
         <p>驾驶晨星一号，从海岸飞向月球</p>

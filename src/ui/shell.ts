@@ -68,6 +68,7 @@ export function createShell(unlocked: boolean) {
     pause.title = screen === "pause" ? "继续" : "暂停";
     pause.setAttribute("aria-label", pause.title);
     map.hidden = screen === "title";
+    map.title = mapMode ? "返回火箭视角（M）" : "查看全局航线（M）";
     map.setAttribute("aria-pressed", String(mapMode));
     byId("map-mode-label").textContent = mapMode ? "火箭" : "地图";
     byId("key-up").classList.toggle("active", controls.throttleUp);

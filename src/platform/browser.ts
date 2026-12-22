@@ -23,6 +23,7 @@ export function mountBrowser(
   const shell = createShell(game.orbitUnlocked);
   const sim = game.session.sim;
   let visualTime = 0;
+  let firstFrame = true;
   let inspect: ReturnType<typeof attachDiagnostics> | undefined;
 
   function handle(event?: GameEvent): void {
@@ -36,12 +37,20 @@ export function mountBrowser(
   const loop = new FrameLoop(window, delta => {
     const before = sim.state.elapsed;
     const advancing = delta > 0 && game.running;
+    const meter = inspect?.begin(advancing);
     handle(game.advance(delta));
+    meter?.afterPhysics();
     const frame = game.frame();
+    meter?.afterPrediction();
     if (game.running) visualTime += Math.min(delta, 0.1);
     scene.update(frame, visualTime, game.screen === "title");
+    meter?.afterRender();
     hud(frame, scene);
-    if (advancing) inspect?.(delta, before, frame);
+    if (firstFrame) {
+      canvas.ariaBusy = "false";
+      firstFrame = false;
+    }
+    if (advancing) inspect?.finish(delta, before, frame);
     return game.running;
   });
 

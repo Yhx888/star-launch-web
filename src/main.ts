@@ -12,7 +12,13 @@ createIcons({ icons: { ArrowRight, CircleHelp, FastForward, Gauge, Orbit, Pause,
 const canvas = byId<HTMLCanvasElement>("space-canvas");
 const { freeFlightUnlocked } = loadProgress();
 const game = new FlightGame(rocketConfig, freeFlightUnlocked);
-const scene = new FlightScene(canvas, rocketConfig);
+let scene: FlightScene;
+try {
+  scene = new FlightScene(canvas, rocketConfig);
+} catch (error) {
+  byId("launch-status").textContent = "场景启动失败。请检查浏览器是否支持 WebGL 2，开启硬件加速后刷新。";
+  throw error;
+}
 const host = mountBrowser(canvas, game, scene, saveBestOrbit);
 
 if (import.meta.hot) import.meta.hot.dispose(host.dispose);

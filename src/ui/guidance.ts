@@ -27,22 +27,23 @@ export function autopilotPhaseTitle(missionPhase: MoonMissionPhase): string {
 }
 
 export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot: boolean,
-  missionPhase?: MoonMissionPhase, waitSeconds?: number, end?: PathEnd): FlightGuidance {
+  missionPhase?: MoonMissionPhase, waitSeconds?: number, end?: PathEnd, mapMode = false): FlightGuidance {
   if (state.landed) {
     return {
       title: "月面着陆完成",
       detail: "相对月面速度 0 m/s。按 R 返回轨道，或按 Esc 重新发射。"
     };
   }
+  const switchView = mapMode ? "按 M 返回火箭视角" : "按 M 查看全局航线";
   const { gap, speed, radial } = relativeMotion(state, "moon");
   if (gap < MOON_SOI_RADIUS - MOON.radius) {
     const telemetry = `距月面 ${formatAltitude(gap)} · 相对速度 ${formatSpeed(speed)}。\n`;
     if (!autopilot && end === "lunar-closed") {
-      return { title: "环绕月球", detail: telemetry + "按 M 查看轨道，按 A 自动降落。" };
+      return { title: "环绕月球", detail: telemetry + `${switchView}，按 A 自动降落。` };
     }
     if (!autopilot && radial > 0 && end !== "moon-impact") {
       return { title: "正在离月", detail: telemetry + (end === "earth-impact"
-        ? "继续滑行将落回地表，按 R 恢复检查点。" : "按 M 查看后续轨迹，按 R 恢复检查点。") };
+        ? "继续滑行将落回地表，按 R 恢复检查点。" : `${switchView}，按 R 恢复检查点。`) };
     }
     return {
       title: autopilot ? AUTOPILOT_PHASE_GUIDANCE[missionPhase === "CRUISE" ? "CRUISE" : "DESCENT"].title : "月面进近",
@@ -65,7 +66,7 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
     if (state.currentStage === 1) return { title: "自动驾驶 · 重力转弯", detail: "升至 105 km 自动分离二级，随后点燃三级。" };
   }
   if (autopilot && missionPhase === "WAIT" && waitSeconds !== undefined && Number.isFinite(waitSeconds)) {
-    return { title: AUTOPILOT_PHASE_GUIDANCE.WAIT.title, detail: `约 ${Math.ceil(waitSeconds)} 秒后开始对准。点击右侧轨道图标查看全局航线。` };
+    return { title: AUTOPILOT_PHASE_GUIDANCE.WAIT.title, detail: `约 ${Math.ceil(waitSeconds)} 秒后开始对准。${switchView}。` };
   }
   if (autopilot && missionPhase) {
     return AUTOPILOT_PHASE_GUIDANCE[missionPhase];
